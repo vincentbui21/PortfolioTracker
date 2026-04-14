@@ -74,6 +74,8 @@ type TransactionActionResult = Promise<
 	| { success: false; error: string; guardrail?: { class: "guarded" | "blocked"; requiresConfirmation?: boolean; retryGuidance?: string } }
 >;
 
+type QueueRecoveryResult = Promise<{ success: boolean; message: string; retriedCount: number }>;
+
 type OfflineActionClass = "safe" | "guarded" | "blocked";
 
 type GuardedOfflineQueueStatus = "pending" | "syncing" | "success" | "failed";
@@ -941,6 +943,7 @@ type PortfolioStore = typeof portfolioFixtures & {
 	addSellTransaction: (input: SellTransactionInput) => TransactionActionResult;
 	editTransaction: (input: EditTransactionInput) => TransactionActionResult;
 	deleteTransaction: (transactionId: string, options?: { offlineGuardAcknowledged?: boolean }) => TransactionActionResult;
+	retryFailedQueueDispatch: () => QueueRecoveryResult;
 	setLocalActionPending: (isLocalActionPending: boolean) => void;
 	setOffline: (isOffline: boolean) => void;
 	setDataStale: (isDataStale: boolean) => void;
@@ -1663,6 +1666,85 @@ export const usePortfolioStore = create<PortfolioStore>()(
 			return { success: false, error: "Unable to delete transaction right now. Please retry." };
 		}
 	},
+	retryFailedQueueDispatch: async () => {
+		const stateBeforeRetry = get();
+
+		if (stateBeforeRetry.isOffline) {
+			return {
+				success: false,
+				message: "Reconnect first, then retry failed operations.",
+				retriedCount: 0
+			};
+		}
+
+		if (stateBeforeRetry.isSyncDispatching) {
+			return {
+				success: false,
+				message: "Queue dispatch is already running.",
+				retriedCount: 0
+			};
+		}
+
+		const failedBuyCount = stateBeforeRetry.transactions.filter((transaction) => transaction.syncStatus === "failed").length;
+		const failedSellCount = stateBeforeRetry.sellTransactions.filter((transaction) => transaction.syncStatus === "failed").length;
+		const failedGuardedCount = stateBeforeRetry.guardedOfflineQueue.filter((entry) => entry.status === "failed").length;
+		const retriedCount = failedBuyCount + failedSellCount + failedGuardedCount;
+
+		if (retriedCount === 0) {
+			return {
+				success: false,
+				message: "No failed queued operations to retry.",
+				retriedCount: 0
+			};
+		}
+
+		const retryStartedAt = new Date();
+
+		set((state) => {
+			const nextTransactions = state.transactions.map((transaction) =>
+				transaction.syncStatus === "failed"
+					? { ...transaction, syncStatus: "pending" as const }
+					: transaction
+			);
+			const nextSellTransactions = state.sellTransactions.map((transaction) =>
+				transaction.syncStatus === "failed"
+					? { ...transaction, syncStatus: "pending" as const }
+					: transaction
+			);
+			const nextGuardedQueue = state.guardedOfflineQueue.map((entry) =>
+				entry.status === "failed"
+					? { ...entry, status: "pending" as const }
+					: entry
+			);
+
+			return {
+				transactions: nextTransactions,
+				sellTransactions: nextSellTransactions,
+				guardedOfflineQueue: nextGuardedQueue,
+				pendingSyncCount: countPendingSyncItems(nextTransactions, nextSellTransactions, nextGuardedQueue),
+				activities: [
+					{
+						id: `activity-${retryStartedAt.getTime()}-dispatch-retry`,
+						title: retriedCount === 1 ? "Retry started for failed queued write" : "Retry started for failed queued writes",
+						detail: `Retrying ${retriedCount} failed operation${retriedCount === 1 ? "" : "s"} while preserving already synced writes.`,
+						timestamp: formatRelativeTimestamp(retryStartedAt)
+					},
+					...state.activities
+				],
+				refreshError: null,
+				isDataStale: true,
+				lastUpdatedAt: retryStartedAt.toISOString()
+			};
+		});
+
+		get().setOffline(false);
+
+		return {
+			success: true,
+			message: retriedCount === 1 ? "Retry started for 1 failed operation." : `Retry started for ${retriedCount} failed operations.`,
+			retriedCount
+		};
+	},
 	setLocalActionPending: (isLocalActionPending) => set({ isLocalActionPending }),
 	setOffline: (isOffline) => {
 		const currentState = get();
@@ -1864,7 +1946,7 @@ export const usePortfolioStore = create<PortfolioStore>()(
 				isDataStale: remainingPending > 0,
 				refreshError:
 					failedCount > 0
-						? `${failedCount} queued write${failedCount === 1 ? "" : "s"} failed to sync. Retry by toggling offline mode after verifying connectivity.`
+						? `${failedCount} queued write${failedCount === 1 ? "" : "s"} failed to sync. Use Retry failed operations after verifying connectivity.`
 						: null,
 				activities: [
 					{

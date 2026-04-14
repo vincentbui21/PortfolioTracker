@@ -46,6 +46,7 @@ export default function DashboardScreen() {
   const addSellTransaction = usePortfolioStore((state) => state.addSellTransaction);
   const editTransaction = usePortfolioStore((state) => state.editTransaction);
   const deleteTransaction = usePortfolioStore((state) => state.deleteTransaction);
+  const retryFailedQueueDispatch = usePortfolioStore((state) => state.retryFailedQueueDispatch);
   const transactions = usePortfolioStore((state) => state.transactions);
   const sellTransactions = usePortfolioStore((state) => state.sellTransactions);
   const guardedOfflineQueue = usePortfolioStore((state) => state.guardedOfflineQueue);
@@ -72,6 +73,18 @@ export default function DashboardScreen() {
       .sort((left, right) => new Date(left.createdAt).getTime() - new Date(right.createdAt).getTime()),
     [guardedOfflineQueue]
   );
+  const failedQueueSummary = useMemo(() => {
+    const failedBuys = transactions.filter((transaction) => transaction.syncStatus === "failed");
+    const failedSells = sellTransactions.filter((transaction) => transaction.syncStatus === "failed");
+    const failedGuarded = guardedOfflineQueue.filter((entry) => entry.status === "failed");
+
+    return {
+      failedBuys,
+      failedSells,
+      failedGuarded,
+      totalFailedCount: failedBuys.length + failedSells.length + failedGuarded.length
+    };
+  }, [transactions, sellTransactions, guardedOfflineQueue]);
   const freshnessLabel = lastUpdatedAt ? formatRefreshTime(lastUpdatedAt) : "No refresh completed yet";
   const refreshStatusMessage = getRefreshStatusMessage({
     isRefreshing,
@@ -107,6 +120,7 @@ export default function DashboardScreen() {
   const [sellProceeds, setSellProceeds] = useState("");
   const [sellTradeDate, setSellTradeDate] = useState(getTodayDateIso());
   const [sellFeedback, setSellFeedback] = useState<string | null>(null);
+  const [recoveryFeedback, setRecoveryFeedback] = useState<string | null>(null);
   const [guardedConfirmation, setGuardedConfirmation] = useState<GuardedConfirmationState | null>(null);
 
   useEffect(() => {
@@ -294,6 +308,12 @@ export default function DashboardScreen() {
     setBuyFeedback(result.message);
     resetTransactionForm();
     setIsTransactionFormVisible(false);
+  }
+
+  async function handleRetryFailedOperations() {
+    setRecoveryFeedback(null);
+    const result = await retryFailedQueueDispatch();
+    setRecoveryFeedback(result.message);
   }
 
   if (isLoading) {
@@ -534,6 +554,43 @@ export default function DashboardScreen() {
                   </View>
                 </View>
                 <Text style={styles.syncWarningBody}>{syncWarningMessage}</Text>
+              </GlassCard>
+            ) : null}
+
+            {failedQueueSummary.totalFailedCount > 0 ? (
+              <GlassCard
+                style={styles.syncWarningCard}
+                accessible
+                accessibilityRole="summary"
+                accessibilityLabel={`${failedQueueSummary.totalFailedCount} queued operation${failedQueueSummary.totalFailedCount === 1 ? "" : "s"} failed and can be retried.`}
+                accessibilityHint="Use retry to re-dispatch only failed operations while keeping successful writes committed."
+              >
+                <Text style={styles.syncWarningTitle}>Partial sync recovery</Text>
+                <Text style={styles.syncWarningBody}>
+                  {failedQueueSummary.failedBuys.length} failed buy write{failedQueueSummary.failedBuys.length === 1 ? "" : "s"} • {failedQueueSummary.failedSells.length} failed sell write{failedQueueSummary.failedSells.length === 1 ? "" : "s"} • {failedQueueSummary.failedGuarded.length} failed guarded action{failedQueueSummary.failedGuarded.length === 1 ? "" : "s"}
+                </Text>
+                <Text style={styles.syncWarningBody}>Already synced operations stay committed. Retry only targets failed items.</Text>
+                <Pressable
+                  onPress={() => {
+                    void handleRetryFailedOperations();
+                  }}
+                  style={({ pressed }) => [
+                    styles.recoveryRetryAction,
+                    pressed && !isReducedMotionEnabled ? styles.inlineActionPressed : undefined,
+                    (isOffline || isSyncDispatching) ? styles.recoveryRetryActionDisabled : undefined
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Retry failed queued operations"
+                  accessibilityHint="Requeues failed operations and starts deterministic reconnect dispatch."
+                  disabled={isOffline || isSyncDispatching}
+                >
+                  <Text style={styles.recoveryRetryActionText}>{isSyncDispatching ? "Retry running..." : "Retry failed operations"}</Text>
+                </Pressable>
+                {recoveryFeedback ? (
+                  <Text style={styles.retryHint} accessibilityRole="status" accessibilityLiveRegion="polite">
+                    {recoveryFeedback}
+                  </Text>
+                ) : null}
               </GlassCard>
             ) : null}
 
@@ -1623,6 +1680,22 @@ const styles = StyleSheet.create({
   syncWarningBody: {
     color: colors.textMuted,
     ...typography.body
+  },
+  recoveryRetryAction: {
+    minHeight: touchTargets.minimum,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primaryAction,
+    paddingHorizontal: spacing.md,
+    alignItems: "center",
+    justifyContent: "center",
+    marginTop: spacing.sm
+  },
+  recoveryRetryActionDisabled: {
+    opacity: 0.6
+  },
+  recoveryRetryActionText: {
+    color: colors.primaryActionText,
+    ...typography.label
   },
   primaryAction: {
     borderRadius: radius.md,
