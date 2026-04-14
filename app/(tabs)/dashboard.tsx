@@ -8,7 +8,6 @@ import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View, useWi
 
 import { breakpoints } from "@/src/theme/design-tokens";
 import { useReducedMotion } from "@/src/hooks/use-reduced-motion";
-import { AssetClassKey } from "@/src/data/portfolio-fixtures";
 
 export default function DashboardScreen() {
   const { width } = useWindowDimensions();
@@ -69,20 +68,6 @@ export default function DashboardScreen() {
                 </Text>
               </GlassCard>
             </View>
-
-            <GlassCard
-              style={styles.trustCard}
-              accessible
-              accessibilityRole="summary"
-              accessibilityLabel="Trust state. Market data is live. Offline queue is ready. Last sync occurred recently."
-              accessibilityHint="Compact status strip for data freshness and offline safety."
-            >
-              <View style={styles.trustRow}>
-                <TrustPill label="Live data" tone="good" />
-                <TrustPill label="Offline safe" tone="neutral" />
-                <TrustPill label="Last sync 2h" tone="neutral" />
-              </View>
-            </GlassCard>
 
             <GlassCard
               style={styles.heroCard}
@@ -209,14 +194,6 @@ function SummaryCard({ label, value, numeric = false, accessibilityHint }: { lab
   );
 }
 
-function TrustPill({ label, tone }: { label: string; tone: "good" | "neutral" }) {
-  return (
-    <View style={[styles.trustPill, tone === "good" ? styles.trustPillGood : styles.trustPillNeutral]} accessible accessibilityRole="text" accessibilityLabel={label}>
-      <Text style={styles.trustPillText}>{label}</Text>
-    </View>
-  );
-}
-
 function AssetTab({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
   return (
     <Pressable
@@ -277,36 +254,6 @@ const styles = StyleSheet.create({
     padding: spacing.xl,
     borderRadius: radius.xl,
     backgroundColor: colors.surfaceElevated
-  },
-  trustCard: {
-    padding: spacing.md,
-    marginBottom: spacing.lg
-  },
-  trustRow: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: spacing.sm
-  },
-  trustPill: {
-    minHeight: touchTargets.minimum,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs,
-    borderRadius: radius.pill,
-    justifyContent: "center"
-  },
-  trustPillGood: {
-    backgroundColor: colors.chartGlow,
-    borderWidth: 1,
-    borderColor: colors.primaryAction
-  },
-  trustPillNeutral: {
-    backgroundColor: colors.surfaceMuted,
-    borderWidth: 1,
-    borderColor: colors.divider
-  },
-  trustPillText: {
-    color: colors.text,
-    ...typography.label
   },
   heroLabel: {
     color: colors.textMuted,
