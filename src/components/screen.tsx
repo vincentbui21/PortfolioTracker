@@ -2,6 +2,8 @@ import { ReactNode } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { colors, spacing, surfaces, typography } from "@/src/theme/design-tokens";
+
 type ScreenProps = {
   eyebrow: string;
   title: string;
@@ -28,35 +30,29 @@ export function Screen({ eyebrow, title, subtitle, children }: ScreenProps) {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: "#f4f7fb"
+    backgroundColor: surfaces.page
   },
   container: {
     flex: 1,
-    paddingHorizontal: 20,
-    paddingTop: 12
+    paddingHorizontal: spacing.xl,
+    paddingTop: spacing.md
   },
   header: {
-    marginBottom: 20
+    marginBottom: spacing.xl
   },
   eyebrow: {
-    color: "#0f766e",
-    fontSize: 13,
-    fontWeight: "800",
-    letterSpacing: 1.2,
-    textTransform: "uppercase",
-    marginBottom: 8
+    color: colors.primaryAction,
+    marginBottom: spacing.sm,
+    ...typography.eyebrow
   },
   title: {
-    color: "#08111f",
-    fontSize: 30,
-    fontWeight: "800",
-    lineHeight: 36,
-    marginBottom: 8
+    color: colors.text,
+    marginBottom: spacing.sm,
+    ...typography.title
   },
   subtitle: {
-    color: "#475569",
-    fontSize: 15,
-    lineHeight: 22,
+    color: colors.textMuted,
+    ...typography.body,
     maxWidth: 360
   },
   content: {

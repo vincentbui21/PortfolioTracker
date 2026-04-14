@@ -2,6 +2,8 @@ import { Ionicons } from "@expo/vector-icons";
 import { Tabs } from "expo-router";
 import { ComponentProps } from "react";
 
+import { colors, spacing, typography } from "@/src/theme/design-tokens";
+
 type IconName = ComponentProps<typeof Ionicons>["name"];
 
 function TabIcon({ name, color }: { name: IconName; color: string }) {
@@ -13,18 +15,18 @@ export default function TabsLayout() {
     <Tabs
       screenOptions={{
         headerShown: false,
-        tabBarActiveTintColor: "#0f766e",
-        tabBarInactiveTintColor: "#64748b",
+        tabBarActiveTintColor: colors.primaryAction,
+        tabBarInactiveTintColor: colors.textMuted,
         tabBarStyle: {
-          borderTopColor: "#dbe3ee",
-          backgroundColor: "#ffffff",
+          borderTopColor: colors.divider,
+          backgroundColor: colors.surfaceElevated,
           height: 66,
-          paddingTop: 8,
-          paddingBottom: 10
+          paddingTop: spacing.sm,
+          paddingBottom: spacing.sm
         },
         tabBarLabelStyle: {
-          fontSize: 12,
-          fontWeight: "600"
+          color: colors.textMuted,
+          ...typography.label
         }
       }}
     >

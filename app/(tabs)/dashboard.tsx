@@ -1,5 +1,8 @@
 import { Screen } from "@/src/components/screen";
+import { GlassCard } from "@/src/components/glass-card";
+import { MoneyText } from "@/src/components/money-text";
 import { usePortfolioStore } from "@/src/state/use-portfolio-store";
+import { colors, radius, spacing, typography } from "@/src/theme/design-tokens";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
 export default function DashboardScreen() {
@@ -16,17 +19,22 @@ export default function DashboardScreen() {
       subtitle="Baseline tabs scaffold with a ready state layer and Android build config."
     >
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        <View style={styles.heroCard}>
+        <GlassCard style={styles.heroCard}>
           <Text style={styles.heroLabel}>Total value</Text>
-          <Text style={styles.heroValue}>${totalValue.toLocaleString(undefined, { minimumFractionDigits: 2 })}</Text>
+          <MoneyText variant="large" style={styles.heroValue}>
+            ${totalValue.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+          </MoneyText>
           <Text style={styles.heroMeta}>
-            {dayChange >= 0 ? "+" : ""}
-            {dayChange.toFixed(2)} today • {dayChangePercent.toFixed(2)}%
+            <MoneyText tone={dayChange >= 0 ? "gain" : "loss"} variant="small">
+              {dayChange >= 0 ? "+" : ""}
+              {dayChange.toFixed(2)}
+            </MoneyText>{" "}
+            today • <MoneyText tone="muted" variant="small">{dayChangePercent.toFixed(2)}%</MoneyText>
           </Text>
-        </View>
+        </GlassCard>
 
         <View style={styles.summaryRow}>
-          <SummaryCard label="Holdings" value={`${holdingsCount}`} />
+          <SummaryCard label="Holdings" value={`${holdingsCount}`} numeric />
           <SummaryCard label="Tracked risk" value="Moderate" />
         </View>
 
@@ -38,79 +46,73 @@ export default function DashboardScreen() {
   );
 }
 
-function SummaryCard({ label, value }: { label: string; value: string }) {
+function SummaryCard({ label, value, numeric = false }: { label: string; value: string; numeric?: boolean }) {
   return (
-    <View style={styles.summaryCard}>
+    <GlassCard style={styles.summaryCard}>
       <Text style={styles.summaryLabel}>{label}</Text>
-      <Text style={styles.summaryValue}>{value}</Text>
-    </View>
+      {numeric ? (
+        <MoneyText variant="medium" style={styles.summaryValue}>
+          {value}
+        </MoneyText>
+      ) : (
+        <Text style={styles.summaryCopy}>{value}</Text>
+      )}
+    </GlassCard>
   );
 }
 
 const styles = StyleSheet.create({
   content: {
-    paddingBottom: 28,
-    gap: 16
+    paddingBottom: spacing.xxl,
+    gap: spacing.lg
   },
   heroCard: {
-    borderRadius: 28,
-    backgroundColor: "#0f172a",
-    padding: 24,
-    shadowColor: "#000",
-    shadowOpacity: 0.18,
-    shadowRadius: 18,
-    shadowOffset: { width: 0, height: 10 },
-    elevation: 4
+    padding: spacing.xl,
+    borderRadius: radius.xl,
+    backgroundColor: colors.surfaceElevated
   },
   heroLabel: {
-    color: "#94a3b8",
-    fontSize: 13,
-    textTransform: "uppercase",
-    letterSpacing: 1.2,
-    marginBottom: 10
-  },
-  heroValue: {
-    color: "#f8fafc",
-    fontSize: 34,
-    fontWeight: "800",
-    lineHeight: 42
+    color: colors.textMuted,
+    marginBottom: spacing.sm,
+    ...typography.eyebrow
   },
   heroMeta: {
-    color: "#cbd5e1",
-    marginTop: 10,
-    fontSize: 14
+    marginTop: spacing.sm,
+    ...typography.body,
+    color: colors.textMuted
   },
   summaryRow: {
     flexDirection: "row",
-    gap: 12
+    gap: spacing.md
   },
   summaryCard: {
     flex: 1,
-    borderRadius: 20,
-    backgroundColor: "#ffffff",
-    padding: 16,
-    borderWidth: 1,
-    borderColor: "#dbe3ee"
+    padding: spacing.lg,
+    borderRadius: radius.lg,
+    backgroundColor: colors.surfaceMuted
   },
   summaryLabel: {
-    color: "#64748b",
-    fontSize: 13,
-    marginBottom: 6
+    color: colors.textMuted,
+    marginBottom: spacing.xs,
+    ...typography.label
   },
   summaryValue: {
-    color: "#0f172a",
-    fontSize: 18,
-    fontWeight: "700"
+    color: colors.text,
+    ...typography.valueMedium
+  },
+  summaryCopy: {
+    color: colors.text,
+    ...typography.section
   },
   primaryAction: {
-    borderRadius: 18,
-    backgroundColor: "#0f766e",
+    borderRadius: radius.md,
+    backgroundColor: colors.primaryAction,
     alignItems: "center",
-    paddingVertical: 16
+    paddingVertical: spacing.lg,
+    marginTop: spacing.xs
   },
   primaryActionText: {
-    color: "#ffffff",
-    fontSize: 16,
-    fontWeight: "700"
+    color: colors.primaryActionText,
+    ...typography.section
   }
 });

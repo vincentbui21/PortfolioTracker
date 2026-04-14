@@ -1,5 +1,8 @@
 import { Screen } from "@/src/components/screen";
+import { GlassCard } from "@/src/components/glass-card";
+import { MoneyText } from "@/src/components/money-text";
 import { usePortfolioStore } from "@/src/state/use-portfolio-store";
+import { colors, radius, spacing, typography } from "@/src/theme/design-tokens";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 
 export default function HoldingsScreen() {
@@ -15,23 +18,26 @@ export default function HoldingsScreen() {
         {holdings.map((holding) => {
           const marketValue = holding.shares * holding.price;
           const gainLoss = marketValue - holding.costBasis;
+          const gainLossTone = gainLoss >= 0 ? "gain" : "loss";
 
           return (
-            <View key={holding.symbol} style={styles.card}>
+            <GlassCard key={holding.symbol} style={styles.card}>
               <View style={styles.cardHeader}>
                 <View>
                   <Text style={styles.symbol}>{holding.symbol}</Text>
                   <Text style={styles.name}>{holding.name}</Text>
                 </View>
-                <Text style={styles.allocation}>{holding.allocation.toFixed(1)}%</Text>
+                <MoneyText tone="primary" variant="small" style={styles.allocation}>
+                  {holding.allocation.toFixed(1)}%
+                </MoneyText>
               </View>
 
               <View style={styles.metricsRow}>
                 <Metric label="Shares" value={holding.shares.toFixed(2)} />
-                <Metric label="Value" value={`$${marketValue.toLocaleString(undefined, { minimumFractionDigits: 2 })}`} />
-                <Metric label="P/L" value={`${gainLoss >= 0 ? "+" : ""}$${gainLoss.toLocaleString(undefined, { minimumFractionDigits: 2 })}`} />
+                <Metric label="Value" value={`$${marketValue.toLocaleString(undefined, { minimumFractionDigits: 2 })}`} tone="default" />
+                <Metric label="P/L" value={`${gainLoss >= 0 ? "+" : ""}$${gainLoss.toLocaleString(undefined, { minimumFractionDigits: 2 })}`} tone={gainLossTone} />
               </View>
-            </View>
+            </GlassCard>
           );
         })}
       </ScrollView>
@@ -39,66 +45,62 @@ export default function HoldingsScreen() {
   );
 }
 
-function Metric({ label, value }: { label: string; value: string }) {
+function Metric({ label, value, tone = "default" }: { label: string; value: string; tone?: "default" | "gain" | "loss" }) {
   return (
     <View style={styles.metric}>
       <Text style={styles.metricLabel}>{label}</Text>
-      <Text style={styles.metricValue}>{value}</Text>
+      <MoneyText tone={tone} variant="small" style={styles.metricValue}>
+        {value}
+      </MoneyText>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   content: {
-    gap: 14,
-    paddingBottom: 28
+    gap: spacing.md,
+    paddingBottom: spacing.xxl
   },
   card: {
-    borderRadius: 24,
-    backgroundColor: "#ffffff",
-    padding: 18,
-    borderWidth: 1,
-    borderColor: "#dbe3ee"
+    borderRadius: radius.lg,
+    backgroundColor: colors.surface
   },
   cardHeader: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "flex-start",
-    marginBottom: 14
+    marginBottom: spacing.md
   },
   symbol: {
-    color: "#0f172a",
-    fontSize: 22,
-    fontWeight: "800"
+    color: colors.text,
+    ...typography.section
   },
   name: {
-    color: "#64748b",
-    fontSize: 14,
-    marginTop: 2
+    color: colors.textMuted,
+    marginTop: spacing.xs,
+    ...typography.body
   },
   allocation: {
-    color: "#0f766e",
-    fontSize: 14,
-    fontWeight: "700"
+    color: colors.primaryAction,
+    ...typography.valueSmall
   },
   metricsRow: {
     flexDirection: "row",
-    gap: 10
+    gap: spacing.sm
   },
   metric: {
     flex: 1,
-    borderRadius: 16,
-    backgroundColor: "#f8fafc",
-    padding: 12
+    borderRadius: radius.md,
+    backgroundColor: colors.surfaceMuted,
+    padding: spacing.md
   },
   metricLabel: {
-    color: "#64748b",
-    fontSize: 12,
-    marginBottom: 6
+    color: colors.textMuted,
+    marginBottom: spacing.xs,
+    ...typography.label
   },
   metricValue: {
-    color: "#0f172a",
-    fontSize: 13,
-    fontWeight: "700"
+    color: colors.text,
+    ...typography.valueSmall
   }
 });

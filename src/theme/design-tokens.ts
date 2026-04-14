@@ -1,0 +1,118 @@
+import { Platform } from "react-native";
+
+export const colors = {
+  background: "#050816",
+  surface: "rgba(8, 15, 31, 0.82)",
+  surfaceElevated: "rgba(12, 20, 39, 0.9)",
+  surfaceMuted: "rgba(18, 27, 49, 0.7)",
+  border: "rgba(154, 171, 202, 0.18)",
+  divider: "rgba(154, 171, 202, 0.14)",
+  text: "#F8FAFC",
+  textMuted: "#94A3B8",
+  textSubtle: "#64748B",
+  primaryAction: "#C8FF2E",
+  primaryActionText: "#071011",
+  gain: "#7CFF8A",
+  loss: "#FF6B7A",
+  gainText: "#A7FFB2",
+  lossText: "#FF9AA6",
+  shadow: "#000000",
+  chartGlow: "rgba(200, 255, 46, 0.24)",
+  backdrop: "#08111F"
+} as const;
+
+export const spacing = {
+  xs: 4,
+  sm: 8,
+  md: 12,
+  lg: 16,
+  xl: 20,
+  xxl: 24,
+  xxxl: 32
+} as const;
+
+export const radius = {
+  sm: 14,
+  md: 18,
+  lg: 24,
+  xl: 28,
+  pill: 999
+} as const;
+
+export const typography = {
+  eyebrow: {
+    fontSize: 12,
+    lineHeight: 16,
+    letterSpacing: 1.4,
+    textTransform: "uppercase" as const,
+    fontWeight: "800" as const
+  },
+  title: {
+    fontSize: 30,
+    lineHeight: 36,
+    fontWeight: "800" as const
+  },
+  section: {
+    fontSize: 18,
+    lineHeight: 24,
+    fontWeight: "700" as const
+  },
+  body: {
+    fontSize: 15,
+    lineHeight: 22,
+    fontWeight: "400" as const
+  },
+  label: {
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: "600" as const
+  },
+  numeric: {
+    fontVariant: ["tabular-nums"] as const,
+    letterSpacing: Platform.OS === "android" ? 0.15 : 0
+  },
+  valueLarge: {
+    fontSize: 34,
+    lineHeight: 42,
+    fontWeight: "800" as const,
+    fontVariant: ["tabular-nums"] as const,
+    letterSpacing: Platform.OS === "android" ? -0.15 : -0.2
+  },
+  valueMedium: {
+    fontSize: 18,
+    lineHeight: 24,
+    fontWeight: "700" as const,
+    fontVariant: ["tabular-nums"] as const
+  },
+  valueSmall: {
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: "700" as const,
+    fontVariant: ["tabular-nums"] as const
+  }
+} as const;
+
+export const elevation = {
+  glass: {
+    shadowColor: colors.shadow,
+    shadowOpacity: 0.35,
+    shadowRadius: 20,
+    shadowOffset: { width: 0, height: 14 },
+    elevation: 8
+  },
+  subtle: {
+    shadowColor: colors.shadow,
+    shadowOpacity: 0.18,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 4
+  }
+} as const;
+
+export const surfaces = {
+  page: colors.background,
+  pageTint: "#0A1222",
+  card: colors.surface,
+  cardElevated: colors.surfaceElevated,
+  cardMuted: colors.surfaceMuted
+} as const;

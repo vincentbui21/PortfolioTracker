@@ -1,5 +1,7 @@
 import { Screen } from "@/src/components/screen";
+import { GlassCard } from "@/src/components/glass-card";
 import { usePortfolioStore } from "@/src/state/use-portfolio-store";
+import { colors, radius, spacing, typography } from "@/src/theme/design-tokens";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 
 export default function ActivityScreen() {
@@ -13,7 +15,7 @@ export default function ActivityScreen() {
     >
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         {activities.map((activity) => (
-          <View key={activity.id} style={styles.card}>
+          <GlassCard key={activity.id} style={styles.card}>
             <View style={styles.row}>
               <View style={styles.dot} />
               <View style={styles.textBlock}>
@@ -22,7 +24,7 @@ export default function ActivityScreen() {
               </View>
               <Text style={styles.timestamp}>{activity.timestamp}</Text>
             </View>
-          </View>
+          </GlassCard>
         ))}
       </ScrollView>
     </Screen>
@@ -31,45 +33,39 @@ export default function ActivityScreen() {
 
 const styles = StyleSheet.create({
   content: {
-    gap: 12,
-    paddingBottom: 28
+    gap: spacing.md,
+    paddingBottom: spacing.xxl
   },
   card: {
-    borderRadius: 20,
-    backgroundColor: "#ffffff",
-    padding: 16,
-    borderWidth: 1,
-    borderColor: "#dbe3ee"
+    borderRadius: radius.lg,
+    backgroundColor: colors.surface
   },
   row: {
     flexDirection: "row",
     alignItems: "flex-start",
-    gap: 12
+    gap: spacing.md
   },
   dot: {
     width: 12,
     height: 12,
-    borderRadius: 999,
-    backgroundColor: "#0f766e",
+    borderRadius: radius.pill,
+    backgroundColor: colors.primaryAction,
     marginTop: 5
   },
   textBlock: {
     flex: 1
   },
   title: {
-    color: "#0f172a",
-    fontSize: 16,
-    fontWeight: "700",
-    marginBottom: 4
+    color: colors.text,
+    marginBottom: spacing.xs,
+    ...typography.section
   },
   detail: {
-    color: "#64748b",
-    fontSize: 14,
-    lineHeight: 20
+    color: colors.textMuted,
+    ...typography.body
   },
   timestamp: {
-    color: "#94a3b8",
-    fontSize: 12,
-    fontWeight: "600"
+    color: colors.textMuted,
+    ...typography.valueSmall
   }
 });
