@@ -1,10 +1,12 @@
+import { useState } from "react";
+
 import { Screen } from "@/src/components/screen";
 import { GlassCard } from "@/src/components/glass-card";
 import { DashboardSkeleton } from "@/src/components/loading-states";
 import { MoneyText } from "@/src/components/money-text";
 import { usePortfolioStore } from "@/src/state/use-portfolio-store";
 import { colors, radius, spacing, touchTargets, typography } from "@/src/theme/design-tokens";
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
 
 import { breakpoints } from "@/src/theme/design-tokens";
 import { useReducedMotion } from "@/src/hooks/use-reduced-motion";
@@ -26,6 +28,7 @@ export default function DashboardScreen() {
   const refreshError = usePortfolioStore((state) => state.refreshError);
   const lastUpdatedAt = usePortfolioStore((state) => state.lastUpdatedAt);
   const refreshPortfolio = usePortfolioStore((state) => state.refreshPortfolio);
+  const addBuyTransaction = usePortfolioStore((state) => state.addBuyTransaction);
   const selectedAssetClass = usePortfolioStore((state) => state.selectedAssetClass);
   const setSelectedAssetClass = usePortfolioStore((state) => state.setSelectedAssetClass);
   const assetClassSummaries = usePortfolioStore((state) => state.assetClassSummaries);
@@ -40,6 +43,51 @@ export default function DashboardScreen() {
     refreshError,
     isReducedMotionEnabled
   });
+  const buySymbols = holdings.filter((holding) => holding.symbol !== "CASH").map((holding) => holding.symbol);
+  const defaultBuySymbol = buySymbols[0] ?? "";
+  const [isTransactionFormVisible, setIsTransactionFormVisible] = useState(false);
+  const [buySymbol, setBuySymbol] = useState(defaultBuySymbol);
+  const [buyQuantity, setBuyQuantity] = useState("");
+  const [buyInvestedAmount, setBuyInvestedAmount] = useState("");
+  const [buyTradeDate, setBuyTradeDate] = useState(getTodayDateIso());
+  const [buyAcquisitionFees, setBuyAcquisitionFees] = useState("0.00");
+  const [buyFeedback, setBuyFeedback] = useState<string | null>(null);
+
+  async function handleSaveBuyTransaction() {
+    const quantity = Number(buyQuantity);
+    const investedAmount = Number(buyInvestedAmount);
+    const acquisitionFees = Number(buyAcquisitionFees);
+
+    if (!buySymbol) {
+      setBuyFeedback("Choose an asset before saving.");
+      return;
+    }
+
+    if (!buyQuantity || !buyInvestedAmount || !buyTradeDate || !buyAcquisitionFees) {
+      setBuyFeedback("Complete quantity, invested amount, date, and acquisition fees.");
+      return;
+    }
+
+    const result = await addBuyTransaction({
+      symbol: buySymbol,
+      quantity,
+      investedAmount,
+      tradeDate: buyTradeDate,
+      acquisitionFees
+    });
+
+    if (!result.success) {
+      setBuyFeedback(result.error);
+      return;
+    }
+
+    setBuyFeedback("Buy transaction saved. Portfolio values updated.");
+    setBuyQuantity("");
+    setBuyInvestedAmount("");
+    setBuyAcquisitionFees("0.00");
+    setBuyTradeDate(getTodayDateIso());
+    setIsTransactionFormVisible(false);
+  }
 
   if (isLoading) {
     return (
@@ -215,16 +263,111 @@ export default function DashboardScreen() {
               </View>
             </GlassCard>
 
-            <Pressable
-              style={({ pressed }) => [styles.primaryAction, pressed && !isReducedMotionEnabled ? styles.primaryActionPressed : undefined]}
-              accessibilityRole="button"
-              accessibilityLabel="Add first transaction"
-              accessibilityHint="Opens the transaction flow to record a buy or sell."
-              hitSlop={8}
-            >
-              {isLocalActionPending ? <ActivityIndicator color={colors.primaryActionText} /> : null}
-              <Text style={styles.primaryActionText}>{isLocalActionPending ? "Adding transaction..." : "Add first transaction"}</Text>
-            </Pressable>
+            <GlassCard style={styles.transactionCard} accessible accessibilityRole="summary" accessibilityLabel="Buy transaction form" accessibilityHint="Enter quantity, invested amount, date, and fees to save a buy transaction.">
+              <View style={styles.transactionHeaderRow}>
+                <View style={styles.transactionTitleBlock}>
+                  <Text style={styles.transactionEyebrow}>Transactions</Text>
+                  <Text style={styles.transactionTitle}>Record buy entry</Text>
+                </View>
+
+                <Pressable
+                  onPress={() => {
+                    setBuyFeedback(null);
+                    if (!buySymbol && defaultBuySymbol) {
+                      setBuySymbol(defaultBuySymbol);
+                    }
+                    setIsTransactionFormVisible((current) => !current);
+                  }}
+                  style={({ pressed }) => [styles.primaryAction, pressed && !isReducedMotionEnabled ? styles.primaryActionPressed : undefined]}
+                  accessibilityRole="button"
+                  accessibilityLabel={isTransactionFormVisible ? "Hide buy form" : "Show buy form"}
+                  accessibilityHint="Opens or collapses the buy transaction form."
+                  hitSlop={8}
+                >
+                  <Text style={styles.primaryActionText}>{isTransactionFormVisible ? "Hide form" : "Add buy transaction"}</Text>
+                </Pressable>
+              </View>
+
+              {isTransactionFormVisible ? (
+                <View style={styles.formGrid}>
+                  <FieldLabel label="Asset symbol" />
+                  <View style={styles.symbolRow}>
+                    {buySymbols.map((symbol) => {
+                      const selected = symbol === buySymbol;
+
+                      return (
+                        <Pressable
+                          key={symbol}
+                          onPress={() => setBuySymbol(symbol)}
+                          style={({ pressed }) => [
+                            styles.symbolPill,
+                            selected ? styles.symbolPillSelected : undefined,
+                            pressed && !isReducedMotionEnabled ? styles.symbolPillPressed : undefined
+                          ]}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Select ${symbol}`}
+                          accessibilityState={{ selected }}
+                        >
+                          <Text style={[styles.symbolPillText, selected ? styles.symbolPillTextSelected : undefined]}>{symbol}</Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+
+                  <FormField
+                    label="Quantity"
+                    value={buyQuantity}
+                    onChangeText={setBuyQuantity}
+                    placeholder="0.0000"
+                    keyboardType="decimal-pad"
+                  />
+
+                  <FormField
+                    label="Invested amount (USD)"
+                    value={buyInvestedAmount}
+                    onChangeText={setBuyInvestedAmount}
+                    placeholder="0.00"
+                    keyboardType="decimal-pad"
+                  />
+
+                  <FormField
+                    label="Trade date (YYYY-MM-DD)"
+                    value={buyTradeDate}
+                    onChangeText={setBuyTradeDate}
+                    placeholder="YYYY-MM-DD"
+                    keyboardType="numbers-and-punctuation"
+                  />
+
+                  <FormField
+                    label="Acquisition fees (USD)"
+                    value={buyAcquisitionFees}
+                    onChangeText={setBuyAcquisitionFees}
+                    placeholder="0.00"
+                    keyboardType="decimal-pad"
+                  />
+
+                  <Pressable
+                    onPress={() => {
+                      void handleSaveBuyTransaction();
+                    }}
+                    style={({ pressed }) => [styles.saveAction, pressed && !isReducedMotionEnabled ? styles.primaryActionPressed : undefined, isLocalActionPending ? styles.saveActionDisabled : undefined]}
+                    accessibilityRole="button"
+                    accessibilityLabel="Save buy transaction"
+                    accessibilityHint="Persists this buy entry and updates portfolio totals."
+                    disabled={isLocalActionPending}
+                  >
+                    {isLocalActionPending ? <ActivityIndicator color={colors.primaryActionText} size="small" /> : null}
+                    <Text style={styles.primaryActionText}>{isLocalActionPending ? "Saving transaction..." : "Save buy transaction"}</Text>
+                  </Pressable>
+
+                  {buyFeedback ? (
+                    <Text style={styles.formFeedback} accessibilityRole="status" accessibilityLiveRegion="polite">
+                      {buyFeedback}
+                    </Text>
+                  ) : null}
+                </View>
+              ) : null}
+            </GlassCard>
           </ScrollView>
         </View>
       </View>
@@ -317,6 +460,40 @@ function SummaryCard({ label, value, numeric = false, accessibilityHint }: { lab
   );
 }
 
+function FieldLabel({ label }: { label: string }) {
+  return <Text style={styles.formLabel}>{label}</Text>;
+}
+
+function FormField({
+  label,
+  value,
+  onChangeText,
+  placeholder,
+  keyboardType
+}: {
+  label: string;
+  value: string;
+  onChangeText: (value: string) => void;
+  placeholder: string;
+  keyboardType: "decimal-pad" | "numbers-and-punctuation";
+}) {
+  return (
+    <View style={styles.formField}>
+      <FieldLabel label={label} />
+      <TextInput
+        value={value}
+        onChangeText={onChangeText}
+        placeholder={placeholder}
+        placeholderTextColor={colors.textSubtle}
+        keyboardType={keyboardType}
+        autoCorrect={false}
+        autoCapitalize="none"
+        style={styles.formInput}
+      />
+    </View>
+  );
+}
+
 function AssetTab({ label, selected, onPress, disablePressMotion = false }: { label: string; selected: boolean; onPress: () => void; disablePressMotion?: boolean }) {
   return (
     <Pressable
@@ -331,6 +508,10 @@ function AssetTab({ label, selected, onPress, disablePressMotion = false }: { la
       <Text style={[styles.assetTabText, selected && styles.assetTabTextSelected]}>{label}</Text>
     </Pressable>
   );
+}
+
+function getTodayDateIso() {
+  return new Date().toISOString().slice(0, 10);
 }
 
 const styles = StyleSheet.create({
@@ -534,12 +715,105 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     gap: spacing.sm
   },
+  saveAction: {
+    borderRadius: radius.md,
+    backgroundColor: colors.primaryAction,
+    alignItems: "center",
+    justifyContent: "center",
+    minHeight: touchTargets.comfortable,
+    paddingHorizontal: spacing.xl,
+    marginTop: spacing.sm,
+    flexDirection: "row",
+    gap: spacing.sm
+  },
+  saveActionDisabled: {
+    opacity: 0.85
+  },
   primaryActionPressed: {
     transform: [{ scale: 0.99 }]
   },
   primaryActionText: {
     color: colors.primaryActionText,
     ...typography.section
+  },
+  transactionCard: {
+    padding: spacing.lg,
+    borderRadius: radius.lg,
+    backgroundColor: colors.surfaceElevated,
+    gap: spacing.md
+  },
+  transactionHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: spacing.md,
+    flexWrap: "wrap"
+  },
+  transactionTitleBlock: {
+    gap: spacing.xs
+  },
+  transactionEyebrow: {
+    color: colors.textMuted,
+    ...typography.eyebrow
+  },
+  transactionTitle: {
+    color: colors.text,
+    ...typography.section
+  },
+  formGrid: {
+    gap: spacing.sm
+  },
+  formField: {
+    gap: spacing.xs
+  },
+  formLabel: {
+    color: colors.textMuted,
+    ...typography.label
+  },
+  formInput: {
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.md,
+    backgroundColor: colors.surfaceMuted,
+    color: colors.text,
+    minHeight: touchTargets.comfortable,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    ...typography.body
+  },
+  symbolRow: {
+    flexDirection: "row",
+    gap: spacing.sm,
+    flexWrap: "wrap"
+  },
+  symbolPill: {
+    minHeight: touchTargets.minimum,
+    borderRadius: radius.pill,
+    paddingHorizontal: spacing.md,
+    borderWidth: 1,
+    borderColor: colors.divider,
+    backgroundColor: colors.surfaceMuted,
+    justifyContent: "center",
+    alignItems: "center"
+  },
+  symbolPillSelected: {
+    backgroundColor: colors.primaryAction,
+    borderColor: colors.primaryAction
+  },
+  symbolPillPressed: {
+    transform: [{ scale: 0.98 }]
+  },
+  symbolPillText: {
+    color: colors.text,
+    ...typography.label
+  },
+  symbolPillTextSelected: {
+    color: colors.primaryActionText
+  },
+  formFeedback: {
+    marginTop: spacing.xs,
+    color: colors.textMuted,
+    ...typography.body
   },
   chartTitle: {
     color: colors.text,

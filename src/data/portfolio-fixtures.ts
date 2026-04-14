@@ -14,6 +14,17 @@ export type PortfolioActivity = {
   timestamp: string;
 };
 
+export type BuyTransaction = {
+  id: string;
+  symbol: string;
+  quantity: number;
+  investedAmount: number;
+  acquisitionFees: number;
+  tradeDate: string;
+  unitPrice: number;
+  createdAt: string;
+};
+
 export type AssetClassKey = "all" | "equities" | "etfs" | "cash";
 
 export type AssetClassSummary = {
@@ -116,5 +127,17 @@ export const portfolioFixtures = {
       detail: "Core holdings crossed the 70 percent threshold and the projection state recalculated.",
       timestamp: "Mon"
     }
-  ] satisfies PortfolioActivity[]
+  ] satisfies PortfolioActivity[],
+  transactions: [
+    {
+      id: "tx-1",
+      symbol: "VTI",
+      quantity: 2,
+      investedAmount: 494.12,
+      acquisitionFees: 1.25,
+      tradeDate: "2026-04-13",
+      unitPrice: 247.06,
+      createdAt: "2026-04-13T12:30:00.000Z"
+    }
+  ] satisfies BuyTransaction[]
 };
