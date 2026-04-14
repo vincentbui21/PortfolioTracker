@@ -32,6 +32,16 @@ export type BuyTransactionInput = {
 	acquisitionFees: number;
 };
 
+export type EditTransactionInput = {
+	transactionId: string;
+	quantity: number;
+	investedAmount: number;
+	tradeDate: string;
+	acquisitionFees: number;
+};
+
+type TransactionActionResult = Promise<{ success: true } | { success: false; error: string }>;
+
 function roundCurrency(value: number) {
 	return Number(value.toFixed(2));
 }
@@ -54,6 +64,156 @@ function getAssetClassForSymbol(symbol: string) {
 
 function formatRelativeTimestamp(date: Date) {
 	return date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+}
+
+function normalizeTransactionValues({
+	quantity,
+	investedAmount,
+	acquisitionFees,
+	tradeDate
+}: {
+	quantity: number;
+	investedAmount: number;
+	acquisitionFees: number;
+	tradeDate: string;
+}) {
+	const normalizedQuantity = roundQuantity(quantity);
+	const normalizedInvestedAmount = roundCurrency(investedAmount);
+	const normalizedAcquisitionFees = roundCurrency(acquisitionFees);
+	const normalizedTradeDate = tradeDate.trim();
+	const unitPrice = roundCurrency(normalizedInvestedAmount / normalizedQuantity);
+
+	return {
+		quantity: normalizedQuantity,
+		investedAmount: normalizedInvestedAmount,
+		acquisitionFees: normalizedAcquisitionFees,
+		tradeDate: normalizedTradeDate,
+		unitPrice
+	};
+}
+
+function getTransactionValidationError({
+	symbol,
+	quantity,
+	investedAmount,
+	acquisitionFees,
+	tradeDate
+}: {
+	symbol: string;
+	quantity: number;
+	investedAmount: number;
+	acquisitionFees: number;
+	tradeDate: string;
+}) {
+	if (!symbol) {
+		return "Select an asset symbol before saving.";
+	}
+
+	if (!Number.isFinite(quantity) || quantity <= 0) {
+		return "Enter a valid quantity greater than zero.";
+	}
+
+	if (!Number.isFinite(investedAmount) || investedAmount <= 0) {
+		return "Enter a valid invested amount greater than zero.";
+	}
+
+	if (!Number.isFinite(acquisitionFees) || acquisitionFees < 0) {
+		return "Acquisition fees must be zero or greater.";
+	}
+
+	if (!/^\d{4}-\d{2}-\d{2}$/.test(tradeDate)) {
+		return "Use trade date format YYYY-MM-DD.";
+	}
+
+	const tradeDateValue = new Date(`${tradeDate}T00:00:00.000Z`);
+
+	if (Number.isNaN(tradeDateValue.getTime())) {
+		return "Enter a valid trade date.";
+	}
+
+	return null;
+}
+
+function applyTransactionLotToHoldings({
+	holdings,
+	transaction,
+	direction
+}: {
+	holdings: typeof portfolioFixtures.holdings;
+	transaction: typeof portfolioFixtures.transactions[number];
+	direction: 1 | -1;
+}) {
+	const symbol = transaction.symbol;
+	const existingHolding = holdings.find((holding) => holding.symbol === symbol);
+	const lotShares = roundQuantity(transaction.quantity * direction);
+	const lotCostBasis = roundCurrency((transaction.investedAmount + transaction.acquisitionFees) * direction);
+
+	if (!existingHolding && direction < 0) {
+		return holdings;
+	}
+
+	if (!existingHolding) {
+		return [
+			...holdings,
+			{
+				symbol,
+				name: `${symbol} position`,
+				shares: roundQuantity(Math.max(lotShares, 0)),
+				price: transaction.unitPrice,
+				costBasis: roundCurrency(Math.max(lotCostBasis, 0)),
+				allocation: 0
+			}
+		];
+	}
+
+	const nextShares = roundQuantity(existingHolding.shares + lotShares);
+	const nextCostBasis = roundCurrency(existingHolding.costBasis + lotCostBasis);
+
+	const nextHoldings = holdings
+		.map((holding) => {
+			if (holding.symbol !== symbol) {
+				return holding;
+			}
+
+			return {
+				...holding,
+				shares: nextShares,
+				costBasis: nextCostBasis,
+				price: holding.price > 0 ? holding.price : transaction.unitPrice
+			};
+		})
+		.filter((holding) => !(holding.symbol === symbol && holding.shares <= 0));
+
+	return nextHoldings;
+}
+
+function getChangedFields(
+	before: typeof portfolioFixtures.transactions[number],
+	after: typeof portfolioFixtures.transactions[number]
+) {
+	const changedFields: Array<"quantity" | "investedAmount" | "acquisitionFees" | "tradeDate" | "unitPrice"> = [];
+
+	if (before.quantity !== after.quantity) {
+		changedFields.push("quantity");
+	}
+
+	if (before.investedAmount !== after.investedAmount) {
+		changedFields.push("investedAmount");
+	}
+
+	if (before.acquisitionFees !== after.acquisitionFees) {
+		changedFields.push("acquisitionFees");
+	}
+
+	if (before.tradeDate !== after.tradeDate) {
+		changedFields.push("tradeDate");
+	}
+
+	if (before.unitPrice !== after.unitPrice) {
+		changedFields.push("unitPrice");
+	}
+
+	return changedFields;
 }
 
 function derivePortfolioSnapshot(holdings: typeof portfolioFixtures.holdings): PortfolioSnapshot {
@@ -188,7 +348,9 @@ type PortfolioStore = typeof portfolioFixtures & {
 	selectedAssetClass: typeof portfolioFixtures.selectedAssetClass;
 	setLoading: (isLoading: boolean) => void;
 	refreshPortfolio: () => Promise<void>;
-	addBuyTransaction: (input: BuyTransactionInput) => Promise<{ success: true } | { success: false; error: string }>;
+	addBuyTransaction: (input: BuyTransactionInput) => TransactionActionResult;
+	editTransaction: (input: EditTransactionInput) => TransactionActionResult;
+	deleteTransaction: (transactionId: string) => TransactionActionResult;
 	setLocalActionPending: (isLocalActionPending: boolean) => void;
 	setOffline: (isOffline: boolean) => void;
 	setDataStale: (isDataStale: boolean) => void;
@@ -240,35 +402,23 @@ export const usePortfolioStore = create<PortfolioStore>((set, get) => ({
 	},
 	addBuyTransaction: async (input) => {
 		const symbol = input.symbol.trim().toUpperCase();
-		const quantity = roundQuantity(input.quantity);
-		const investedAmount = roundCurrency(input.investedAmount);
-		const acquisitionFees = roundCurrency(input.acquisitionFees);
-		const tradeDate = input.tradeDate.trim();
+		const normalized = normalizeTransactionValues({
+			quantity: input.quantity,
+			investedAmount: input.investedAmount,
+			acquisitionFees: input.acquisitionFees,
+			tradeDate: input.tradeDate
+		});
 
-		if (!symbol) {
-			return { success: false, error: "Select an asset symbol before saving." };
-		}
+		const validationError = getTransactionValidationError({
+			symbol,
+			quantity: normalized.quantity,
+			investedAmount: normalized.investedAmount,
+			acquisitionFees: normalized.acquisitionFees,
+			tradeDate: normalized.tradeDate
+		});
 
-		if (!Number.isFinite(quantity) || quantity <= 0) {
-			return { success: false, error: "Enter a valid quantity greater than zero." };
-		}
-
-		if (!Number.isFinite(investedAmount) || investedAmount <= 0) {
-			return { success: false, error: "Enter a valid invested amount greater than zero." };
-		}
-
-		if (!Number.isFinite(acquisitionFees) || acquisitionFees < 0) {
-			return { success: false, error: "Acquisition fees must be zero or greater." };
-		}
-
-		if (!/^\d{4}-\d{2}-\d{2}$/.test(tradeDate)) {
-			return { success: false, error: "Use trade date format YYYY-MM-DD." };
-		}
-
-		const tradeDateValue = new Date(`${tradeDate}T00:00:00.000Z`);
-
-		if (Number.isNaN(tradeDateValue.getTime())) {
-			return { success: false, error: "Enter a valid trade date." };
+		if (validationError) {
+			return { success: false, error: validationError };
 		}
 
 		set({ isLocalActionPending: true });
@@ -277,51 +427,25 @@ export const usePortfolioStore = create<PortfolioStore>((set, get) => ({
 			await delay(250);
 
 			const currentState = get();
-			const existingHolding = currentState.holdings.find((holding) => holding.symbol === symbol);
-			const unitPrice = roundCurrency(investedAmount / quantity);
-			const nextCostBasisForLot = roundCurrency(investedAmount + acquisitionFees);
-			const holdingName = existingHolding?.name ?? `${symbol} position`;
+			const transaction = {
+				id: `tx-${Date.now()}`,
+				symbol,
+				quantity: normalized.quantity,
+				investedAmount: normalized.investedAmount,
+				acquisitionFees: normalized.acquisitionFees,
+				tradeDate: normalized.tradeDate,
+				unitPrice: normalized.unitPrice,
+				createdAt: new Date().toISOString()
+			};
 
-			const updatedHoldings = existingHolding
-				? currentState.holdings.map((holding) => {
-						if (holding.symbol !== symbol) {
-							return holding;
-						}
-
-						const nextShares = roundQuantity(holding.shares + quantity);
-						const nextCostBasis = roundCurrency(holding.costBasis + nextCostBasisForLot);
-
-						return {
-							...holding,
-							shares: nextShares,
-							costBasis: nextCostBasis,
-							price: holding.price > 0 ? holding.price : unitPrice
-						};
-					})
-				: [
-						...currentState.holdings,
-						{
-							symbol,
-							name: holdingName,
-							shares: quantity,
-							price: unitPrice,
-							costBasis: nextCostBasisForLot,
-							allocation: 0
-						}
-					];
+			const updatedHoldings = applyTransactionLotToHoldings({
+				holdings: currentState.holdings,
+				transaction,
+				direction: 1
+			});
 
 			const snapshot = derivePortfolioSnapshot(updatedHoldings);
 			const now = new Date();
-			const transaction = {
-				id: `tx-${now.getTime()}`,
-				symbol,
-				quantity,
-				investedAmount,
-				acquisitionFees,
-				tradeDate,
-				unitPrice,
-				createdAt: now.toISOString()
-			};
 
 			const nextDayChange = roundCurrency(snapshot.totalValue - currentState.totalValue);
 			const nextDayChangePercent = currentState.totalValue > 0 ? roundCurrency((nextDayChange / currentState.totalValue) * 100) : 0;
@@ -333,7 +457,7 @@ export const usePortfolioStore = create<PortfolioStore>((set, get) => ({
 					{
 						id: `activity-${now.getTime()}`,
 						title: `Buy recorded for ${symbol}`,
-						detail: `Bought ${quantity.toFixed(4)} shares for $${investedAmount.toFixed(2)} with $${acquisitionFees.toFixed(2)} in fees.`,
+						detail: `Bought ${normalized.quantity.toFixed(4)} shares for $${normalized.investedAmount.toFixed(2)} with $${normalized.acquisitionFees.toFixed(2)} in fees.`,
 						timestamp: formatRelativeTimestamp(now)
 					},
 					...currentState.activities
@@ -351,6 +475,207 @@ export const usePortfolioStore = create<PortfolioStore>((set, get) => ({
 			set({ isLocalActionPending: false });
 
 			return { success: false, error: "Unable to save transaction right now. Please retry." };
+		}
+	},
+	editTransaction: async (input) => {
+		const transactionId = input.transactionId.trim();
+
+		if (!transactionId) {
+			return { success: false, error: "Select a transaction to edit." };
+		}
+
+		set({ isLocalActionPending: true });
+
+		try {
+			await delay(200);
+
+			const currentState = get();
+			const existingTransaction = currentState.transactions.find((transaction) => transaction.id === transactionId);
+
+			if (!existingTransaction) {
+				set({ isLocalActionPending: false });
+				return { success: false, error: "Transaction no longer exists." };
+			}
+
+			const normalized = normalizeTransactionValues({
+				quantity: input.quantity,
+				investedAmount: input.investedAmount,
+				acquisitionFees: input.acquisitionFees,
+				tradeDate: input.tradeDate
+			});
+
+			const validationError = getTransactionValidationError({
+				symbol: existingTransaction.symbol,
+				quantity: normalized.quantity,
+				investedAmount: normalized.investedAmount,
+				acquisitionFees: normalized.acquisitionFees,
+				tradeDate: normalized.tradeDate
+			});
+
+			if (validationError) {
+				set({ isLocalActionPending: false });
+				return { success: false, error: validationError };
+			}
+
+			const updatedTransaction = {
+				...existingTransaction,
+				quantity: normalized.quantity,
+				investedAmount: normalized.investedAmount,
+				acquisitionFees: normalized.acquisitionFees,
+				tradeDate: normalized.tradeDate,
+				unitPrice: normalized.unitPrice
+			};
+
+			const holdingsWithoutBefore = applyTransactionLotToHoldings({
+				holdings: currentState.holdings,
+				transaction: existingTransaction,
+				direction: -1
+			});
+
+			const nextHoldings = applyTransactionLotToHoldings({
+				holdings: holdingsWithoutBefore,
+				transaction: updatedTransaction,
+				direction: 1
+			});
+
+			const snapshot = derivePortfolioSnapshot(nextHoldings);
+			const changedFields = getChangedFields(existingTransaction, updatedTransaction);
+
+			if (changedFields.length === 0) {
+				set({ isLocalActionPending: false });
+				return { success: false, error: "No changes detected for this transaction." };
+			}
+
+			const now = new Date();
+			const nextDayChange = roundCurrency(snapshot.totalValue - currentState.totalValue);
+			const nextDayChangePercent = currentState.totalValue > 0 ? roundCurrency((nextDayChange / currentState.totalValue) * 100) : 0;
+
+			set({
+				...snapshot,
+				transactions: currentState.transactions.map((transaction) =>
+					transaction.id === transactionId ? updatedTransaction : transaction
+				),
+				auditRecords: [
+					{
+						id: `audit-${now.getTime()}-${transactionId}`,
+						action: "edit",
+						transactionId,
+						symbol: updatedTransaction.symbol,
+						changedFields,
+						before: {
+							quantity: existingTransaction.quantity,
+							investedAmount: existingTransaction.investedAmount,
+							acquisitionFees: existingTransaction.acquisitionFees,
+							tradeDate: existingTransaction.tradeDate,
+							unitPrice: existingTransaction.unitPrice
+						},
+						after: {
+							quantity: updatedTransaction.quantity,
+							investedAmount: updatedTransaction.investedAmount,
+							acquisitionFees: updatedTransaction.acquisitionFees,
+							tradeDate: updatedTransaction.tradeDate,
+							unitPrice: updatedTransaction.unitPrice
+						},
+						timestamp: now.toISOString()
+					},
+					...currentState.auditRecords
+				],
+				activities: [
+					{
+						id: `activity-${now.getTime()}-${transactionId}`,
+						title: `Transaction edited for ${updatedTransaction.symbol}`,
+						detail: `Updated fields: ${changedFields.join(", ")}.`,
+						timestamp: formatRelativeTimestamp(now)
+					},
+					...currentState.activities
+				],
+				dayChange: nextDayChange,
+				dayChangePercent: nextDayChangePercent,
+				isLocalActionPending: false,
+				lastUpdatedAt: now.toISOString(),
+				isDataStale: false,
+				refreshError: null
+			});
+
+			return { success: true };
+		} catch {
+			set({ isLocalActionPending: false });
+			return { success: false, error: "Unable to edit transaction right now. Please retry." };
+		}
+	},
+	deleteTransaction: async (transactionId) => {
+		const normalizedTransactionId = transactionId.trim();
+
+		if (!normalizedTransactionId) {
+			return { success: false, error: "Select a transaction to delete." };
+		}
+
+		set({ isLocalActionPending: true });
+
+		try {
+			await delay(180);
+
+			const currentState = get();
+			const transaction = currentState.transactions.find((item) => item.id === normalizedTransactionId);
+
+			if (!transaction) {
+				set({ isLocalActionPending: false });
+				return { success: false, error: "Transaction no longer exists." };
+			}
+
+			const nextHoldings = applyTransactionLotToHoldings({
+				holdings: currentState.holdings,
+				transaction,
+				direction: -1
+			});
+			const snapshot = derivePortfolioSnapshot(nextHoldings);
+			const now = new Date();
+			const nextDayChange = roundCurrency(snapshot.totalValue - currentState.totalValue);
+			const nextDayChangePercent = currentState.totalValue > 0 ? roundCurrency((nextDayChange / currentState.totalValue) * 100) : 0;
+
+			set({
+				...snapshot,
+				transactions: currentState.transactions.filter((item) => item.id !== normalizedTransactionId),
+				auditRecords: [
+					{
+						id: `audit-${now.getTime()}-${normalizedTransactionId}`,
+						action: "delete",
+						transactionId: normalizedTransactionId,
+						symbol: transaction.symbol,
+						changedFields: ["quantity", "investedAmount", "acquisitionFees", "tradeDate", "unitPrice"],
+						before: {
+							quantity: transaction.quantity,
+							investedAmount: transaction.investedAmount,
+							acquisitionFees: transaction.acquisitionFees,
+							tradeDate: transaction.tradeDate,
+							unitPrice: transaction.unitPrice
+						},
+						after: null,
+						timestamp: now.toISOString()
+					},
+					...currentState.auditRecords
+				],
+				activities: [
+					{
+						id: `activity-${now.getTime()}-${normalizedTransactionId}`,
+						title: `Transaction deleted for ${transaction.symbol}`,
+						detail: `Removed ${transaction.quantity.toFixed(4)} shares from recorded buys.`,
+						timestamp: formatRelativeTimestamp(now)
+					},
+					...currentState.activities
+				],
+				dayChange: nextDayChange,
+				dayChangePercent: nextDayChangePercent,
+				isLocalActionPending: false,
+				lastUpdatedAt: now.toISOString(),
+				isDataStale: false,
+				refreshError: null
+			});
+
+			return { success: true };
+		} catch {
+			set({ isLocalActionPending: false });
+			return { success: false, error: "Unable to delete transaction right now. Please retry." };
 		}
 	},
 	setLocalActionPending: (isLocalActionPending) => set({ isLocalActionPending }),

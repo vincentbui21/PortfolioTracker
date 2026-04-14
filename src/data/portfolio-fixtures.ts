@@ -25,6 +25,29 @@ export type BuyTransaction = {
   createdAt: string;
 };
 
+export type TransactionAuditRecord = {
+  id: string;
+  action: "edit" | "delete";
+  transactionId: string;
+  symbol: string;
+  changedFields: Array<"quantity" | "investedAmount" | "acquisitionFees" | "tradeDate" | "unitPrice">;
+  before: {
+    quantity: number;
+    investedAmount: number;
+    acquisitionFees: number;
+    tradeDate: string;
+    unitPrice: number;
+  };
+  after: {
+    quantity: number;
+    investedAmount: number;
+    acquisitionFees: number;
+    tradeDate: string;
+    unitPrice: number;
+  } | null;
+  timestamp: string;
+};
+
 export type AssetClassKey = "all" | "equities" | "etfs" | "cash";
 
 export type AssetClassSummary = {
@@ -128,16 +151,6 @@ export const portfolioFixtures = {
       timestamp: "Mon"
     }
   ] satisfies PortfolioActivity[],
-  transactions: [
-    {
-      id: "tx-1",
-      symbol: "VTI",
-      quantity: 2,
-      investedAmount: 494.12,
-      acquisitionFees: 1.25,
-      tradeDate: "2026-04-13",
-      unitPrice: 247.06,
-      createdAt: "2026-04-13T12:30:00.000Z"
-    }
-  ] satisfies BuyTransaction[]
+  transactions: [] satisfies BuyTransaction[],
+  auditRecords: [] satisfies TransactionAuditRecord[]
 };

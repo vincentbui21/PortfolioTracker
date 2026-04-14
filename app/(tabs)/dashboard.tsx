@@ -29,6 +29,10 @@ export default function DashboardScreen() {
   const lastUpdatedAt = usePortfolioStore((state) => state.lastUpdatedAt);
   const refreshPortfolio = usePortfolioStore((state) => state.refreshPortfolio);
   const addBuyTransaction = usePortfolioStore((state) => state.addBuyTransaction);
+  const editTransaction = usePortfolioStore((state) => state.editTransaction);
+  const deleteTransaction = usePortfolioStore((state) => state.deleteTransaction);
+  const transactions = usePortfolioStore((state) => state.transactions);
+  const auditRecords = usePortfolioStore((state) => state.auditRecords);
   const selectedAssetClass = usePortfolioStore((state) => state.selectedAssetClass);
   const setSelectedAssetClass = usePortfolioStore((state) => state.setSelectedAssetClass);
   const assetClassSummaries = usePortfolioStore((state) => state.assetClassSummaries);
@@ -52,6 +56,48 @@ export default function DashboardScreen() {
   const [buyTradeDate, setBuyTradeDate] = useState(getTodayDateIso());
   const [buyAcquisitionFees, setBuyAcquisitionFees] = useState("0.00");
   const [buyFeedback, setBuyFeedback] = useState<string | null>(null);
+  const [editingTransactionId, setEditingTransactionId] = useState<string | null>(null);
+
+  function resetTransactionForm() {
+    setBuyQuantity("");
+    setBuyInvestedAmount("");
+    setBuyAcquisitionFees("0.00");
+    setBuyTradeDate(getTodayDateIso());
+    setEditingTransactionId(null);
+  }
+
+  function startEditingTransaction(transactionId: string) {
+    const transaction = transactions.find((item) => item.id === transactionId);
+
+    if (!transaction) {
+      setBuyFeedback("Transaction no longer exists.");
+      return;
+    }
+
+    setIsTransactionFormVisible(true);
+    setEditingTransactionId(transaction.id);
+    setBuySymbol(transaction.symbol);
+    setBuyQuantity(transaction.quantity.toFixed(4));
+    setBuyInvestedAmount(transaction.investedAmount.toFixed(2));
+    setBuyTradeDate(transaction.tradeDate);
+    setBuyAcquisitionFees(transaction.acquisitionFees.toFixed(2));
+    setBuyFeedback("Editing existing transaction. Save to apply changes.");
+  }
+
+  async function handleDeleteTransaction(transactionId: string) {
+    const result = await deleteTransaction(transactionId);
+
+    if (!result.success) {
+      setBuyFeedback(result.error);
+      return;
+    }
+
+    if (editingTransactionId === transactionId) {
+      resetTransactionForm();
+    }
+
+    setBuyFeedback("Transaction deleted and portfolio recalculated.");
+  }
 
   async function handleSaveBuyTransaction() {
     const quantity = Number(buyQuantity);
@@ -68,24 +114,29 @@ export default function DashboardScreen() {
       return;
     }
 
-    const result = await addBuyTransaction({
-      symbol: buySymbol,
-      quantity,
-      investedAmount,
-      tradeDate: buyTradeDate,
-      acquisitionFees
-    });
+    const result = editingTransactionId
+      ? await editTransaction({
+          transactionId: editingTransactionId,
+          quantity,
+          investedAmount,
+          tradeDate: buyTradeDate,
+          acquisitionFees
+        })
+      : await addBuyTransaction({
+          symbol: buySymbol,
+          quantity,
+          investedAmount,
+          tradeDate: buyTradeDate,
+          acquisitionFees
+        });
 
     if (!result.success) {
       setBuyFeedback(result.error);
       return;
     }
 
-    setBuyFeedback("Buy transaction saved. Portfolio values updated.");
-    setBuyQuantity("");
-    setBuyInvestedAmount("");
-    setBuyAcquisitionFees("0.00");
-    setBuyTradeDate(getTodayDateIso());
+    setBuyFeedback(editingTransactionId ? "Transaction updated and portfolio values recalculated." : "Buy transaction saved. Portfolio values updated.");
+    resetTransactionForm();
     setIsTransactionFormVisible(false);
   }
 
@@ -267,7 +318,7 @@ export default function DashboardScreen() {
               <View style={styles.transactionHeaderRow}>
                 <View style={styles.transactionTitleBlock}>
                   <Text style={styles.transactionEyebrow}>Transactions</Text>
-                  <Text style={styles.transactionTitle}>Record buy entry</Text>
+                  <Text style={styles.transactionTitle}>Manage buy entries</Text>
                 </View>
 
                 <Pressable
@@ -288,6 +339,62 @@ export default function DashboardScreen() {
                 </Pressable>
               </View>
 
+              <View style={styles.transactionList}>
+                {transactions.length === 0 ? (
+                  <Text style={styles.transactionEmpty}>No transactions yet. Add a buy entry to begin tracking lots.</Text>
+                ) : (
+                  transactions.map((transaction) => (
+                    <View key={transaction.id} style={styles.transactionRow}>
+                      <View style={styles.transactionRowMeta}>
+                        <Text style={styles.transactionRowTitle}>{transaction.symbol} • {transaction.tradeDate}</Text>
+                        <Text style={styles.transactionRowDetail}>
+                          Qty {transaction.quantity.toFixed(4)} • Invested ${transaction.investedAmount.toFixed(2)} • Fees ${transaction.acquisitionFees.toFixed(2)}
+                        </Text>
+                      </View>
+
+                      <View style={styles.transactionRowActions}>
+                        <Pressable
+                          onPress={() => startEditingTransaction(transaction.id)}
+                          style={({ pressed }) => [styles.inlineAction, pressed && !isReducedMotionEnabled ? styles.inlineActionPressed : undefined]}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Edit transaction ${transaction.symbol} ${transaction.tradeDate}`}
+                          disabled={isLocalActionPending}
+                        >
+                          <Text style={styles.inlineActionText}>Edit</Text>
+                        </Pressable>
+
+                        <Pressable
+                          onPress={() => {
+                            void handleDeleteTransaction(transaction.id);
+                          }}
+                          style={({ pressed }) => [styles.inlineDangerAction, pressed && !isReducedMotionEnabled ? styles.inlineActionPressed : undefined]}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Delete transaction ${transaction.symbol} ${transaction.tradeDate}`}
+                          disabled={isLocalActionPending}
+                        >
+                          <Text style={styles.inlineDangerActionText}>Delete</Text>
+                        </Pressable>
+                      </View>
+                    </View>
+                  ))
+                )}
+              </View>
+
+              {auditRecords.length > 0 ? (
+                <View style={styles.auditSection}>
+                  <Text style={styles.auditTitle}>Audit trail</Text>
+                  {auditRecords.slice(0, 3).map((record) => (
+                    <View key={record.id} style={styles.auditRow}>
+                      <Text style={styles.auditRowTitle}>{record.action.toUpperCase()} • {record.symbol} • {formatAuditTime(record.timestamp)}</Text>
+                      <Text style={styles.auditRowDetail}>
+                        Fields: {record.changedFields.join(", ")} • before qty {record.before.quantity.toFixed(4)}
+                        {record.after ? ` • after qty ${record.after.quantity.toFixed(4)}` : " • after removed"}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+              ) : null}
+
               {isTransactionFormVisible ? (
                 <View style={styles.formGrid}>
                   <FieldLabel label="Asset symbol" />
@@ -304,6 +411,7 @@ export default function DashboardScreen() {
                             selected ? styles.symbolPillSelected : undefined,
                             pressed && !isReducedMotionEnabled ? styles.symbolPillPressed : undefined
                           ]}
+                          disabled={Boolean(editingTransactionId)}
                           accessibilityRole="button"
                           accessibilityLabel={`Select ${symbol}`}
                           accessibilityState={{ selected }}
@@ -352,13 +460,28 @@ export default function DashboardScreen() {
                     }}
                     style={({ pressed }) => [styles.saveAction, pressed && !isReducedMotionEnabled ? styles.primaryActionPressed : undefined, isLocalActionPending ? styles.saveActionDisabled : undefined]}
                     accessibilityRole="button"
-                    accessibilityLabel="Save buy transaction"
-                    accessibilityHint="Persists this buy entry and updates portfolio totals."
+                    accessibilityLabel={editingTransactionId ? "Save transaction changes" : "Save buy transaction"}
+                    accessibilityHint={editingTransactionId ? "Saves edits and recalculates portfolio totals." : "Persists this buy entry and updates portfolio totals."}
                     disabled={isLocalActionPending}
                   >
                     {isLocalActionPending ? <ActivityIndicator color={colors.primaryActionText} size="small" /> : null}
-                    <Text style={styles.primaryActionText}>{isLocalActionPending ? "Saving transaction..." : "Save buy transaction"}</Text>
+                    <Text style={styles.primaryActionText}>{isLocalActionPending ? "Saving transaction..." : editingTransactionId ? "Save changes" : "Save buy transaction"}</Text>
                   </Pressable>
+
+                  {editingTransactionId ? (
+                    <Pressable
+                      onPress={() => {
+                        resetTransactionForm();
+                        setBuyFeedback("Edit canceled.");
+                      }}
+                      style={({ pressed }) => [styles.cancelAction, pressed && !isReducedMotionEnabled ? styles.inlineActionPressed : undefined]}
+                      accessibilityRole="button"
+                      accessibilityLabel="Cancel edit"
+                      disabled={isLocalActionPending}
+                    >
+                      <Text style={styles.cancelActionText}>Cancel edit</Text>
+                    </Pressable>
+                  ) : null}
 
                   {buyFeedback ? (
                     <Text style={styles.formFeedback} accessibilityRole="status" accessibilityLiveRegion="polite">
@@ -512,6 +635,16 @@ function AssetTab({ label, selected, onPress, disablePressMotion = false }: { la
 
 function getTodayDateIso() {
   return new Date().toISOString().slice(0, 10);
+}
+
+function formatAuditTime(value: string) {
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) {
+    return "Unknown time";
+  }
+
+  return date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 }
 
 const styles = StyleSheet.create({
@@ -729,6 +862,19 @@ const styles = StyleSheet.create({
   saveActionDisabled: {
     opacity: 0.85
   },
+  cancelAction: {
+    marginTop: spacing.xs,
+    minHeight: touchTargets.minimum,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.divider,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  cancelActionText: {
+    color: colors.textMuted,
+    ...typography.label
+  },
   primaryActionPressed: {
     transform: [{ scale: 0.99 }]
   },
@@ -759,6 +905,88 @@ const styles = StyleSheet.create({
   transactionTitle: {
     color: colors.text,
     ...typography.section
+  },
+  transactionList: {
+    gap: spacing.sm
+  },
+  transactionEmpty: {
+    color: colors.textMuted,
+    ...typography.body
+  },
+  transactionRow: {
+    borderWidth: 1,
+    borderColor: colors.divider,
+    backgroundColor: colors.surfaceMuted,
+    borderRadius: radius.md,
+    padding: spacing.md,
+    gap: spacing.sm
+  },
+  transactionRowMeta: {
+    gap: spacing.xs
+  },
+  transactionRowTitle: {
+    color: colors.text,
+    ...typography.label
+  },
+  transactionRowDetail: {
+    color: colors.textMuted,
+    ...typography.body
+  },
+  transactionRowActions: {
+    flexDirection: "row",
+    gap: spacing.sm,
+    flexWrap: "wrap"
+  },
+  inlineAction: {
+    minHeight: touchTargets.minimum,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.primaryAction,
+    paddingHorizontal: spacing.md,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  inlineActionText: {
+    color: colors.primaryAction,
+    ...typography.label
+  },
+  inlineDangerAction: {
+    minHeight: touchTargets.minimum,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.lossText,
+    paddingHorizontal: spacing.md,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  inlineDangerActionText: {
+    color: colors.lossText,
+    ...typography.label
+  },
+  inlineActionPressed: {
+    transform: [{ scale: 0.98 }]
+  },
+  auditSection: {
+    gap: spacing.xs,
+    paddingTop: spacing.xs
+  },
+  auditTitle: {
+    color: colors.text,
+    ...typography.label
+  },
+  auditRow: {
+    gap: spacing.xs,
+    borderLeftWidth: 2,
+    borderLeftColor: colors.divider,
+    paddingLeft: spacing.sm
+  },
+  auditRowTitle: {
+    color: colors.text,
+    ...typography.label
+  },
+  auditRowDetail: {
+    color: colors.textMuted,
+    ...typography.body
   },
   formGrid: {
     gap: spacing.sm
