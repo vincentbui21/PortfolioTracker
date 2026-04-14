@@ -1,4 +1,6 @@
 import { create } from "zustand";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { createJSONStorage, persist } from "zustand/middleware";
 
 import { portfolioFixtures, type BuyTransaction, type SellTransaction, type TransactionAuditRecord } from "@/src/data/portfolio-fixtures";
 
@@ -47,10 +49,17 @@ export type SellTransactionInput = {
 	tradeDate: string;
 };
 
-type TransactionActionResult = Promise<{ success: true } | { success: false; error: string }>;
+type TransactionActionResult = Promise<
+	| { success: true; pendingSync: boolean; message: string }
+	| { success: false; error: string }
+>;
 
 type BuyTransactionRecord = BuyTransaction;
 type SellTransactionRecord = SellTransaction;
+
+type SyncableTransaction = {
+	syncStatus?: "synced" | "pending";
+};
 
 function roundCurrency(value: number) {
 	return Number(value.toFixed(2));
@@ -121,6 +130,24 @@ function normalizeSellTransactionValues({
 		proceeds: normalizedProceeds,
 		tradeDate: normalizedTradeDate,
 		unitPrice
+	};
+}
+
+function countPendingSyncItems(transactions: SyncableTransaction[], sellTransactions: SyncableTransaction[]) {
+	return (
+		transactions.filter((transaction) => transaction.syncStatus === "pending").length +
+		sellTransactions.filter((transaction) => transaction.syncStatus === "pending").length
+	);
+}
+
+function markTransactionSynced<T extends SyncableTransaction>(transaction: T) {
+	if (transaction.syncStatus !== "pending") {
+		return transaction;
+	}
+
+	return {
+		...transaction,
+		syncStatus: "synced"
 	};
 }
 
@@ -536,6 +563,7 @@ type PortfolioStore = typeof portfolioFixtures & {
 	isLocalActionPending: boolean;
 	isOffline: boolean;
 	isDataStale: boolean;
+	pendingSyncCount: number;
 	lastUpdatedAt: string | null;
 	refreshError: string | null;
 	realizedGainLoss: number;
@@ -554,21 +582,23 @@ type PortfolioStore = typeof portfolioFixtures & {
 	setSelectedAssetClass: (selectedAssetClass: PortfolioStore["selectedAssetClass"]) => void;
 };
 
-export const usePortfolioStore = create<PortfolioStore>((set, get) => ({
-	...portfolioFixtures,
-	isLoading: true,
-	isRefreshing: false,
-	isLocalActionPending: false,
-	isOffline: false,
-	isDataStale: false,
-	lastUpdatedAt: new Date().toISOString(),
-	refreshError: null,
-	realizedGainLoss: portfolioFixtures.realizedGainLoss,
-	realizedGainLossPercent: portfolioFixtures.realizedGainLossPercent,
-	realizedGainLossBySymbol: portfolioFixtures.realizedGainLossBySymbol,
-	selectedAssetClass: portfolioFixtures.selectedAssetClass,
-	setLoading: (isLoading) => set({ isLoading }),
-	refreshPortfolio: async () => {
+export const usePortfolioStore = create<PortfolioStore>()(
+	persist((set, get) => ({
+		...portfolioFixtures,
+		isLoading: true,
+		isRefreshing: false,
+		isLocalActionPending: false,
+		isOffline: false,
+		isDataStale: false,
+		pendingSyncCount: 0,
+		lastUpdatedAt: new Date().toISOString(),
+		refreshError: null,
+		realizedGainLoss: portfolioFixtures.realizedGainLoss,
+		realizedGainLossPercent: portfolioFixtures.realizedGainLossPercent,
+		realizedGainLossBySymbol: portfolioFixtures.realizedGainLossBySymbol,
+		selectedAssetClass: portfolioFixtures.selectedAssetClass,
+		setLoading: (isLoading) => set({ isLoading }),
+		refreshPortfolio: async () => {
 		if (get().isRefreshing) {
 			return;
 		}
@@ -587,7 +617,7 @@ export const usePortfolioStore = create<PortfolioStore>((set, get) => ({
 				...refreshed,
 				isRefreshing: false,
 				isDataStale: false,
-				isOffline: false,
+				pendingSyncCount: previous.pendingSyncCount,
 				lastUpdatedAt: new Date().toISOString(),
 				refreshError: null
 			});
@@ -595,11 +625,10 @@ export const usePortfolioStore = create<PortfolioStore>((set, get) => ({
 			set({
 				isRefreshing: false,
 				isDataStale: true,
-				isOffline: false,
 				refreshError: "Refresh did not complete. Showing your last known values. Try again in a moment."
 			});
 		}
-	},
+		},
 	addBuyTransaction: async (input) => {
 		const symbol = input.symbol.trim().toUpperCase();
 		const normalized = normalizeTransactionValues({
@@ -627,6 +656,7 @@ export const usePortfolioStore = create<PortfolioStore>((set, get) => ({
 			await delay(250);
 
 			const currentState = get();
+			const isPendingSync = currentState.isOffline;
 			const nextTransactions = [
 				...currentState.transactions,
 				{
@@ -637,7 +667,8 @@ export const usePortfolioStore = create<PortfolioStore>((set, get) => ({
 					acquisitionFees: normalized.acquisitionFees,
 					tradeDate: normalized.tradeDate,
 					unitPrice: normalized.unitPrice,
-					createdAt: new Date().toISOString()
+					createdAt: new Date().toISOString(),
+					syncStatus: isPendingSync ? "pending" : "synced"
 				}
 			];
 			const portfolioSnapshot = recomputeFromTransactions({
@@ -647,6 +678,7 @@ export const usePortfolioStore = create<PortfolioStore>((set, get) => ({
 			});
 			const realizedTotals = deriveRealizedTotalsFromSellTransactions(currentState.sellTransactions);
 			const now = new Date();
+			const pendingSyncCount = countPendingSyncItems(nextTransactions, currentState.sellTransactions);
 
 			const nextDayChange = roundCurrency(portfolioSnapshot.totalValue - currentState.totalValue);
 			const nextDayChangePercent = currentState.totalValue > 0 ? roundCurrency((nextDayChange / currentState.totalValue) * 100) : 0;
@@ -661,21 +693,28 @@ export const usePortfolioStore = create<PortfolioStore>((set, get) => ({
 				activities: [
 					{
 						id: `activity-${now.getTime()}`,
-						title: `Buy recorded for ${symbol}`,
-						detail: `Bought ${normalized.quantity.toFixed(4)} shares for $${normalized.investedAmount.toFixed(2)} with $${normalized.acquisitionFees.toFixed(2)} in fees.`,
+						title: isPendingSync ? `Buy queued for ${symbol}` : `Buy recorded for ${symbol}`,
+						detail: isPendingSync
+							? `Saved locally with ${normalized.quantity.toFixed(4)} shares for $${normalized.investedAmount.toFixed(2)}. It will sync after reconnect.`
+							: `Bought ${normalized.quantity.toFixed(4)} shares for $${normalized.investedAmount.toFixed(2)} with $${normalized.acquisitionFees.toFixed(2)} in fees.`,
 						timestamp: formatRelativeTimestamp(now)
 					},
 					...currentState.activities
 				],
 				dayChange: nextDayChange,
 				dayChangePercent: nextDayChangePercent,
+				pendingSyncCount,
 				isLocalActionPending: false,
 				isDataStale: false,
 				refreshError: null,
 				lastUpdatedAt: now.toISOString()
 			});
 
-			return { success: true };
+			return {
+				success: true,
+				pendingSync: isPendingSync,
+				message: isPendingSync ? "Buy transaction saved locally. Pending sync after reconnect." : "Buy transaction saved and synced."
+			};
 		} catch {
 			set({ isLocalActionPending: false });
 
@@ -709,6 +748,7 @@ export const usePortfolioStore = create<PortfolioStore>((set, get) => ({
 			await delay(220);
 
 			const stateBeforeSell = get();
+			const isPendingSync = stateBeforeSell.isOffline;
 			const sellingHolding = stateBeforeSell.holdings.find((item) => item.symbol === symbol);
 
 			if (!sellingHolding) {
@@ -728,7 +768,8 @@ export const usePortfolioStore = create<PortfolioStore>((set, get) => ({
 				unitPrice: normalized.unitPrice,
 				costBasisDisposed,
 				realizedGainLoss,
-				createdAt: new Date().toISOString()
+				createdAt: new Date().toISOString(),
+				syncStatus: isPendingSync ? "pending" : "synced"
 			};
 			const nextSellTransactions = [sellTransaction, ...stateBeforeSell.sellTransactions];
 			const portfolioSnapshot = recomputeFromTransactions({
@@ -738,6 +779,7 @@ export const usePortfolioStore = create<PortfolioStore>((set, get) => ({
 			});
 			const realizedTotals = deriveRealizedTotalsFromSellTransactions(nextSellTransactions);
 			const now = new Date();
+			const pendingSyncCount = countPendingSyncItems(stateBeforeSell.transactions, nextSellTransactions);
 			const nextDayChange = roundCurrency(portfolioSnapshot.totalValue - stateBeforeSell.totalValue);
 			const nextDayChangePercent = stateBeforeSell.totalValue > 0 ? roundCurrency((nextDayChange / stateBeforeSell.totalValue) * 100) : 0;
 
@@ -751,21 +793,28 @@ export const usePortfolioStore = create<PortfolioStore>((set, get) => ({
 				activities: [
 					{
 						id: `activity-${now.getTime()}`,
-						title: `Sell recorded for ${symbol}`,
-						detail: `Sold ${normalized.quantity.toFixed(4)} shares for $${normalized.proceeds.toFixed(2)} and realized $${realizedGainLoss.toFixed(2)}.`,
+						title: isPendingSync ? `Sell queued for ${symbol}` : `Sell recorded for ${symbol}`,
+						detail: isPendingSync
+							? `Saved locally with ${normalized.quantity.toFixed(4)} shares for $${normalized.proceeds.toFixed(2)}. It will sync after reconnect.`
+							: `Sold ${normalized.quantity.toFixed(4)} shares for $${normalized.proceeds.toFixed(2)} and realized $${realizedGainLoss.toFixed(2)}.`,
 						timestamp: formatRelativeTimestamp(now)
 					},
 					...stateBeforeSell.activities
 				],
 				dayChange: nextDayChange,
 				dayChangePercent: nextDayChangePercent,
+				pendingSyncCount,
 				isLocalActionPending: false,
 				isDataStale: false,
 				refreshError: null,
 				lastUpdatedAt: now.toISOString()
 			});
 
-			return { success: true };
+			return {
+				success: true,
+				pendingSync: isPendingSync,
+				message: isPendingSync ? "Sell transaction saved locally. Pending sync after reconnect." : "Sell transaction saved and synced."
+			};
 		} catch {
 			set({ isLocalActionPending: false });
 			return { success: false, error: "Unable to save sell transaction right now. Please retry." };
@@ -817,7 +866,8 @@ export const usePortfolioStore = create<PortfolioStore>((set, get) => ({
 				investedAmount: normalized.investedAmount,
 				acquisitionFees: normalized.acquisitionFees,
 				tradeDate: normalized.tradeDate,
-				unitPrice: normalized.unitPrice
+				unitPrice: normalized.unitPrice,
+				syncStatus: currentState.isOffline || existingTransaction.syncStatus === "pending" ? "pending" : "synced"
 			};
 			const nextTransactions = currentState.transactions.map((transaction) =>
 				transaction.id === transactionId ? updatedTransaction : transaction
@@ -836,6 +886,7 @@ export const usePortfolioStore = create<PortfolioStore>((set, get) => ({
 			}
 
 			const now = new Date();
+			const pendingSyncCount = countPendingSyncItems(nextTransactions, currentState.sellTransactions);
 			const nextDayChange = roundCurrency(portfolioSnapshot.totalValue - currentState.totalValue);
 			const nextDayChangePercent = currentState.totalValue > 0 ? roundCurrency((nextDayChange / currentState.totalValue) * 100) : 0;
 
@@ -874,21 +925,28 @@ export const usePortfolioStore = create<PortfolioStore>((set, get) => ({
 				activities: [
 					{
 						id: `activity-${now.getTime()}-${transactionId}`,
-						title: `Transaction edited for ${updatedTransaction.symbol}`,
-						detail: `Updated fields: ${changedFields.join(", ")}.`,
+						title: updatedTransaction.syncStatus === "pending" ? `Transaction queued for ${updatedTransaction.symbol}` : `Transaction edited for ${updatedTransaction.symbol}`,
+						detail: updatedTransaction.syncStatus === "pending"
+							? `Updated fields: ${changedFields.join(", ")}. Changes will sync after reconnect.`
+							: `Updated fields: ${changedFields.join(", ")}.`,
 						timestamp: formatRelativeTimestamp(now)
 					},
 					...currentState.activities
 				],
 				dayChange: nextDayChange,
 				dayChangePercent: nextDayChangePercent,
+				pendingSyncCount,
 				isLocalActionPending: false,
 				lastUpdatedAt: now.toISOString(),
 				isDataStale: false,
 				refreshError: null
 			});
 
-			return { success: true };
+			return {
+				success: true,
+				pendingSync: updatedTransaction.syncStatus === "pending",
+				message: updatedTransaction.syncStatus === "pending" ? "Transaction updated locally. Pending sync after reconnect." : "Transaction updated and synced."
+			};
 		} catch {
 			set({ isLocalActionPending: false });
 			return { success: false, error: "Unable to edit transaction right now. Please retry." };
@@ -927,6 +985,7 @@ export const usePortfolioStore = create<PortfolioStore>((set, get) => ({
 			});
 			const realizedTotals = deriveRealizedTotalsFromSellTransactions(currentState.sellTransactions);
 			const now = new Date();
+			const pendingSyncCount = countPendingSyncItems(nextTransactions, currentState.sellTransactions);
 			const nextDayChange = roundCurrency(portfolioSnapshot.totalValue - currentState.totalValue);
 			const nextDayChangePercent = currentState.totalValue > 0 ? roundCurrency((nextDayChange / currentState.totalValue) * 100) : 0;
 
@@ -967,20 +1026,90 @@ export const usePortfolioStore = create<PortfolioStore>((set, get) => ({
 				],
 				dayChange: nextDayChange,
 				dayChangePercent: nextDayChangePercent,
+				pendingSyncCount,
 				isLocalActionPending: false,
 				lastUpdatedAt: now.toISOString(),
 				isDataStale: false,
 				refreshError: null
 			});
 
-			return { success: true };
+			return {
+				success: true,
+				pendingSync: currentState.isOffline,
+				message: currentState.isOffline ? "Transaction deleted locally. Pending sync after reconnect." : "Transaction deleted and synced."
+			};
 		} catch {
 			set({ isLocalActionPending: false });
 			return { success: false, error: "Unable to delete transaction right now. Please retry." };
 		}
 	},
 	setLocalActionPending: (isLocalActionPending) => set({ isLocalActionPending }),
-	setOffline: (isOffline) => set({ isOffline }),
+	setOffline: (isOffline) => {
+		const currentState = get();
+		const queuedPendingCount = countPendingSyncItems(currentState.transactions, currentState.sellTransactions);
+
+		if (currentState.isOffline === isOffline && !(isOffline === false && queuedPendingCount > 0)) {
+			return;
+		}
+
+		if (isOffline) {
+			set({ isOffline: true });
+			return;
+		}
+
+		if (queuedPendingCount === 0) {
+			set({ isOffline: false, isDataStale: false, refreshError: null });
+			return;
+		}
+
+		const now = new Date();
+		const syncedTransactions = currentState.transactions.map((transaction) => markTransactionSynced(transaction));
+		const syncedSellTransactions = currentState.sellTransactions.map((transaction) => markTransactionSynced(transaction));
+
+		set({
+			isOffline: false,
+			transactions: syncedTransactions,
+			sellTransactions: syncedSellTransactions,
+			pendingSyncCount: 0,
+			activities: [
+				{
+					id: `activity-${now.getTime()}-sync`,
+					title: queuedPendingCount === 1 ? "Pending write synced after reconnect" : "Pending writes synced after reconnect",
+					detail: `${queuedPendingCount} queued transaction${queuedPendingCount === 1 ? "" : "s"} marked synced locally.`,
+					timestamp: formatRelativeTimestamp(now)
+				},
+				...currentState.activities
+			],
+			isDataStale: false,
+			refreshError: null,
+			lastUpdatedAt: now.toISOString()
+		});
+	},
 	setDataStale: (isDataStale) => set({ isDataStale }),
 	setSelectedAssetClass: (selectedAssetClass) => set({ selectedAssetClass })
+}), {
+	name: "portfolio-tracker-store",
+	storage: createJSONStorage(() => AsyncStorage),
+	partialize: (state) => ({
+		portfolioName: state.portfolioName,
+		holdings: state.holdings,
+		totalValue: state.totalValue,
+		overallGainLoss: state.overallGainLoss,
+		overallGainLossPercent: state.overallGainLossPercent,
+		dayChange: state.dayChange,
+		dayChangePercent: state.dayChangePercent,
+		realizedGainLoss: state.realizedGainLoss,
+		realizedGainLossPercent: state.realizedGainLossPercent,
+		realizedGainLossBySymbol: state.realizedGainLossBySymbol,
+		selectedAssetClass: state.selectedAssetClass,
+		assetClassSummaries: state.assetClassSummaries,
+		activities: state.activities,
+		transactions: state.transactions,
+		sellTransactions: state.sellTransactions,
+		auditRecords: state.auditRecords,
+		isOffline: state.isOffline,
+		isDataStale: state.isDataStale,
+		lastUpdatedAt: state.lastUpdatedAt,
+		pendingSyncCount: state.pendingSyncCount
+	})
 }));

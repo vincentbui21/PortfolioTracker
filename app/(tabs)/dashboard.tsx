@@ -24,7 +24,9 @@ export default function DashboardScreen() {
   const isLoading = usePortfolioStore((state) => state.isLoading);
   const isRefreshing = usePortfolioStore((state) => state.isRefreshing);
   const isLocalActionPending = usePortfolioStore((state) => state.isLocalActionPending);
+  const isOffline = usePortfolioStore((state) => state.isOffline);
   const isDataStale = usePortfolioStore((state) => state.isDataStale);
+  const pendingSyncCount = usePortfolioStore((state) => state.pendingSyncCount);
   const refreshError = usePortfolioStore((state) => state.refreshError);
   const lastUpdatedAt = usePortfolioStore((state) => state.lastUpdatedAt);
   const refreshPortfolio = usePortfolioStore((state) => state.refreshPortfolio);
@@ -51,6 +53,13 @@ export default function DashboardScreen() {
     refreshError,
     isReducedMotionEnabled
   });
+  const syncWarningMessage = isOffline
+    ? pendingSyncCount > 0
+      ? `${pendingSyncCount} queued transaction${pendingSyncCount === 1 ? "" : "s"} will sync after reconnect.`
+      : "You are offline. New buy and sell transactions will be saved locally until reconnect."
+    : pendingSyncCount > 0
+      ? `${pendingSyncCount} queued transaction${pendingSyncCount === 1 ? "" : "s"} are waiting to sync after reconnect.`
+      : null;
   const buySymbols = holdings.filter((holding) => holding.symbol !== "CASH").map((holding) => holding.symbol);
   const defaultBuySymbol = buySymbols[0] ?? "";
   const [isTransactionFormVisible, setIsTransactionFormVisible] = useState(false);
@@ -126,7 +135,7 @@ export default function DashboardScreen() {
       resetTransactionForm();
     }
 
-    setBuyFeedback("Transaction deleted and portfolio recalculated.");
+    setBuyFeedback(result.message);
   }
 
   async function handleSaveSellTransaction() {
@@ -155,7 +164,7 @@ export default function DashboardScreen() {
       return;
     }
 
-    setSellFeedback("Sell transaction saved. Realized P/L updated.");
+    setSellFeedback(result.message);
     resetSellForm();
     setIsSellFormVisible(false);
   }
@@ -196,7 +205,7 @@ export default function DashboardScreen() {
       return;
     }
 
-    setBuyFeedback(editingTransactionId ? "Transaction updated and portfolio values recalculated." : "Buy transaction saved. Portfolio values updated.");
+    setBuyFeedback(result.message);
     resetTransactionForm();
     setIsTransactionFormVisible(false);
   }
@@ -368,6 +377,25 @@ export default function DashboardScreen() {
               />
             </View>
 
+            {syncWarningMessage ? (
+              <GlassCard
+                style={styles.syncWarningCard}
+                accessible
+                accessibilityRole="status"
+                accessibilityLiveRegion="polite"
+                accessibilityLabel={syncWarningMessage}
+                accessibilityHint="Indicates local transaction writes are queued and will sync after reconnect."
+              >
+                <View style={styles.syncWarningHeader}>
+                  <Text style={styles.syncWarningTitle}>Offline capture active</Text>
+                  <View style={styles.syncWarningBadge}>
+                    <Text style={styles.syncWarningBadgeText}>Pending sync</Text>
+                  </View>
+                </View>
+                <Text style={styles.syncWarningBody}>{syncWarningMessage}</Text>
+              </GlassCard>
+            ) : null}
+
             <GlassCard
               accessible
               accessibilityRole="image"
@@ -420,7 +448,14 @@ export default function DashboardScreen() {
                   transactions.map((transaction) => (
                     <View key={transaction.id} style={styles.transactionRow}>
                       <View style={styles.transactionRowMeta}>
-                        <Text style={styles.transactionRowTitle}>{transaction.symbol} • {transaction.tradeDate}</Text>
+                        <View style={styles.transactionRowHeader}>
+                          <Text style={styles.transactionRowTitle}>{transaction.symbol} • {transaction.tradeDate}</Text>
+                          {transaction.syncStatus === "pending" ? (
+                            <View style={styles.transactionSyncBadge}>
+                              <Text style={styles.transactionSyncBadgeText}>Pending sync</Text>
+                            </View>
+                          ) : null}
+                        </View>
                         <Text style={styles.transactionRowDetail}>
                           Qty {transaction.quantity.toFixed(4)} • Invested ${transaction.investedAmount.toFixed(2)} • Fees ${transaction.acquisitionFees.toFixed(2)}
                         </Text>
@@ -598,7 +633,14 @@ export default function DashboardScreen() {
                   sellTransactions.map((transaction) => (
                     <View key={transaction.id} style={styles.transactionRow}>
                       <View style={styles.transactionRowMeta}>
-                        <Text style={styles.transactionRowTitle}>{transaction.symbol} • {transaction.tradeDate}</Text>
+                        <View style={styles.transactionRowHeader}>
+                          <Text style={styles.transactionRowTitle}>{transaction.symbol} • {transaction.tradeDate}</Text>
+                          {transaction.syncStatus === "pending" ? (
+                            <View style={styles.transactionSyncBadge}>
+                              <Text style={styles.transactionSyncBadgeText}>Pending sync</Text>
+                            </View>
+                          ) : null}
+                        </View>
                         <Text style={styles.transactionRowDetail}>
                           Qty {transaction.quantity.toFixed(4)} • Proceeds ${transaction.proceeds.toFixed(2)} • Realized {formatTrendLabel(transaction.realizedGainLoss)} {formatCurrencySigned(transaction.realizedGainLoss)}
                         </Text>
@@ -1039,6 +1081,41 @@ const styles = StyleSheet.create({
     color: colors.text,
     ...typography.section
   },
+  syncWarningCard: {
+    padding: spacing.lg,
+    borderRadius: radius.lg,
+    backgroundColor: colors.surfaceElevated,
+    borderWidth: 1,
+    borderColor: colors.lossText,
+    gap: spacing.sm
+  },
+  syncWarningHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: spacing.sm,
+    flexWrap: "wrap"
+  },
+  syncWarningTitle: {
+    color: colors.text,
+    ...typography.section
+  },
+  syncWarningBadge: {
+    minHeight: touchTargets.minimum,
+    borderRadius: radius.pill,
+    paddingHorizontal: spacing.md,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: colors.lossText
+  },
+  syncWarningBadgeText: {
+    color: colors.background,
+    ...typography.label
+  },
+  syncWarningBody: {
+    color: colors.textMuted,
+    ...typography.body
+  },
   primaryAction: {
     borderRadius: radius.md,
     backgroundColor: colors.primaryAction,
@@ -1108,6 +1185,13 @@ const styles = StyleSheet.create({
     color: colors.text,
     ...typography.section
   },
+  transactionRowHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: spacing.sm,
+    flexWrap: "wrap"
+  },
   transactionList: {
     gap: spacing.sm
   },
@@ -1127,6 +1211,18 @@ const styles = StyleSheet.create({
     gap: spacing.xs
   },
   transactionRowTitle: {
+    color: colors.text,
+    ...typography.label
+  },
+  transactionSyncBadge: {
+    minHeight: touchTargets.minimum,
+    borderRadius: radius.pill,
+    paddingHorizontal: spacing.sm,
+    backgroundColor: colors.chartGlow,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  transactionSyncBadgeText: {
     color: colors.text,
     ...typography.label
   },

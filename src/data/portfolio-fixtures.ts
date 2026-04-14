@@ -23,6 +23,7 @@ export type BuyTransaction = {
   tradeDate: string;
   unitPrice: number;
   createdAt: string;
+  syncStatus?: "synced" | "pending";
 };
 
 export type TransactionAuditRecord = {
@@ -58,6 +59,7 @@ export type SellTransaction = {
   costBasisDisposed: number;
   realizedGainLoss: number;
   createdAt: string;
+  syncStatus?: "synced" | "pending";
 };
 
 export type AssetClassKey = "all" | "equities" | "etfs" | "cash";

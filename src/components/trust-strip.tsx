@@ -33,9 +33,13 @@ export function TrustStrip() {
   const isLoading = usePortfolioStore((state) => state.isLoading);
   const isOffline = usePortfolioStore((state) => state.isOffline);
   const isDataStale = usePortfolioStore((state) => state.isDataStale);
+  const pendingSyncCount = usePortfolioStore((state) => state.pendingSyncCount);
 
-  const state: TrustState = isLoading ? "loading" : isOffline ? "offline" : isDataStale ? "stale" : "fresh";
+  const state: TrustState = isLoading ? "loading" : isOffline || pendingSyncCount > 0 ? "offline" : isDataStale ? "stale" : "fresh";
   const meta = trustStateMeta[state];
+  const helper = state === "offline" && pendingSyncCount > 0
+    ? `${pendingSyncCount} queued write${pendingSyncCount === 1 ? "" : "s"} will sync after reconnect.`
+    : meta.helper;
 
   return (
     <GlassCard
@@ -43,7 +47,7 @@ export function TrustStrip() {
       accessible
       accessibilityRole="status"
       accessibilityLiveRegion="polite"
-      accessibilityLabel={`Trust strip. ${meta.label}. ${meta.helper}`}
+      accessibilityLabel={`Trust strip. ${meta.label}. ${helper}`}
       accessibilityHint="Communicates freshness, network, and loading state across portfolio surfaces."
     >
       <View style={styles.headerRow}>
@@ -66,7 +70,7 @@ export function TrustStrip() {
         })}
       </View>
 
-      <Text style={styles.helper}>{meta.helper}</Text>
+      <Text style={styles.helper}>{helper}</Text>
     </GlassCard>
   );
 }
