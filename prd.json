@@ -1,0 +1,622 @@
+{
+    "project":  "PortfolioTracker",
+    "branchName":  "ralph/portfolio-tracker-mvp",
+    "description":  "Implement the PortfolioTracker Android MVP from BMAD artifacts, including trusted dashboard UX, holdings lifecycle, live valuation, offline continuity, sync and restore, and notification foundations.",
+    "userStories":  [
+                        {
+                            "id":  "US-001",
+                            "title":  "Phase 1: Initialize Expo Tabs Project Foundation",
+                            "description":  "Scaffold the approved Expo tabs starter, baseline folder structure, and build-ready Android configuration for PortfolioTracker.",
+                            "acceptanceCriteria":  [
+                                                       "Project is scaffolded from the Expo tabs starter template",
+                                                       "App runs locally with baseline tab navigation",
+                                                       "Core project structure for features, data, and state is present"
+                                                   ],
+                            "priority":  1
+                        },
+                        {
+                            "id":  "US-002",
+                            "title":  "Git Commit: Initialize Expo Tabs Project Foundation",
+                            "description":  "Stage all changes and commit to git with message: \u0027feat: initialize expo tabs foundation for portfolio tracker\u0027",
+                            "acceptanceCriteria":  [
+                                                       "All changes are staged",
+                                                       "Changes are committed with a descriptive message"
+                                                   ],
+                            "priority":  2
+                        },
+                        {
+                            "id":  "US-003",
+                            "title":  "Phase 1: Implement Tokenized Premium Visual System",
+                            "description":  "Apply the selected UX direction using semantic design tokens for dark surfaces, neon-lime accents, gain-loss states, glass-card treatment, spacing scale, and typography hierarchy.",
+                            "acceptanceCriteria":  [
+                                                       "Semantic design tokens are defined for primary action accent gain loss text muted text divider and surfaces",
+                                                       "Glass-card styling is implemented with consistent radius border and elevation tokens",
+                                                       "Typography and numeric styles support readable valuation hierarchy and tabular alignment"
+                                                   ],
+                            "priority":  3
+                        },
+                        {
+                            "id":  "US-004",
+                            "title":  "Git Commit: Implement Tokenized Premium Visual System",
+                            "description":  "Stage all changes and commit to git with message: \u0027feat: implement tokenized premium visual system and semantic finance styling\u0027",
+                            "acceptanceCriteria":  [
+                                                       "All changes are staged",
+                                                       "Changes are committed with a descriptive message"
+                                                   ],
+                            "priority":  4
+                        },
+                        {
+                            "id":  "US-005",
+                            "title":  "Phase 1: Implement Responsive and Accessibility UX Contracts",
+                            "description":  "Implement UX rules for breakpoints, touch target minimums, loading patterns, screen-reader labels, focus order, and reduced-motion support across core portfolio screens.",
+                            "acceptanceCriteria":  [
+                                                       "Core screens adapt to mobile tablet and expanded layouts with stable hierarchy",
+                                                       "Interactive controls satisfy minimum touch target sizing and accessible labeling",
+                                                       "Loading patterns use skeletons for structural loads and scoped indicators for local actions",
+                                                       "Screen-reader and focus-order behavior is validated for KPI cards charts transaction controls and trust-state indicators"
+                                                   ],
+                            "priority":  5
+                        },
+                        {
+                            "id":  "US-006",
+                            "title":  "Git Commit: Implement Responsive and Accessibility UX Contracts",
+                            "description":  "Stage all changes and commit to git with message: \u0027feat: enforce responsive accessibility and loading state ux contracts\u0027",
+                            "acceptanceCriteria":  [
+                                                       "All changes are staged",
+                                                       "Changes are committed with a descriptive message"
+                                                   ],
+                            "priority":  6
+                        },
+                        {
+                            "id":  "US-007",
+                            "title":  "Phase 1: Build Portfolio Home KPI Summary and Asset Tabs",
+                            "description":  "Implement the home dashboard hero KPIs and asset-class tabs showing total value, allocation context, and P/L views.",
+                            "acceptanceCriteria":  [
+                                                       "Dashboard displays total portfolio value and overall P/L",
+                                                       "Asset-class tabs switch context without losing selected state",
+                                                       "Each selected tab shows asset value and asset-level P/L"
+                                                   ],
+                            "priority":  7
+                        },
+                        {
+                            "id":  "US-008",
+                            "title":  "Git Commit: Build Portfolio Home KPI Summary and Asset Tabs",
+                            "description":  "Stage all changes and commit to git with message: \u0027feat: add dashboard kpi summary and asset tab views\u0027",
+                            "acceptanceCriteria":  [
+                                                       "All changes are staged",
+                                                       "Changes are committed with a descriptive message"
+                                                   ],
+                            "priority":  8
+                        },
+                        {
+                            "id":  "US-009",
+                            "title":  "Phase 1: Implement Trust Strip for Freshness Network and Loading",
+                            "description":  "Add a persistent trust strip that communicates freshness, offline status, and loading state across primary screens.",
+                            "acceptanceCriteria":  [
+                                                       "Trust strip is visible on portfolio surfaces",
+                                                       "Fresh, stale, loading, and offline states are clearly differentiated",
+                                                       "State labels are explicit and understandable"
+                                                   ],
+                            "priority":  9
+                        },
+                        {
+                            "id":  "US-010",
+                            "title":  "Git Commit: Implement Trust Strip for Freshness Network and Loading",
+                            "description":  "Stage all changes and commit to git with message: \u0027feat: add trust strip for freshness network and loading states\u0027",
+                            "acceptanceCriteria":  [
+                                                       "All changes are staged",
+                                                       "Changes are committed with a descriptive message"
+                                                   ],
+                            "priority":  10
+                        },
+                        {
+                            "id":  "US-011",
+                            "title":  "Phase 1: Add Manual Refresh with Cached Data Fallback",
+                            "description":  "Implement refresh actions that update live values while preserving last known values when pricing calls fail or delay.",
+                            "acceptanceCriteria":  [
+                                                       "Manual refresh action is available from dashboard",
+                                                       "Successful refresh updates values and freshness timestamp",
+                                                       "Failed refresh preserves cached values with retry guidance"
+                                                   ],
+                            "priority":  11
+                        },
+                        {
+                            "id":  "US-012",
+                            "title":  "Git Commit: Add Manual Refresh with Cached Data Fallback",
+                            "description":  "Stage all changes and commit to git with message: \u0027feat: implement manual refresh and cached fallback behavior\u0027",
+                            "acceptanceCriteria":  [
+                                                       "All changes are staged",
+                                                       "Changes are committed with a descriptive message"
+                                                   ],
+                            "priority":  12
+                        },
+                        {
+                            "id":  "US-013",
+                            "title":  "Phase 1: Ensure Accessibility and Motion Safe Home Experience",
+                            "description":  "Implement non-color P/L cues and reduced-motion compatible home rendering while preserving clarity of state changes.",
+                            "acceptanceCriteria":  [
+                                                       "P/L state includes non-color indicators",
+                                                       "Reduced-motion mode keeps core updates understandable",
+                                                       "Home screen remains readable during status transitions"
+                                                   ],
+                            "priority":  13
+                        },
+                        {
+                            "id":  "US-014",
+                            "title":  "Git Commit: Ensure Accessibility and Motion Safe Home Experience",
+                            "description":  "Stage all changes and commit to git with message: \u0027feat: improve accessibility and reduced motion behavior on home\u0027",
+                            "acceptanceCriteria":  [
+                                                       "All changes are staged",
+                                                       "Changes are committed with a descriptive message"
+                                                   ],
+                            "priority":  14
+                        },
+                        {
+                            "id":  "US-015",
+                            "title":  "Phase 2: Implement Buy Transaction and Cost Basis Inputs",
+                            "description":  "Create transaction forms and persistence for buy entries with quantity, invested amount, date, and acquisition fees.",
+                            "acceptanceCriteria":  [
+                                                       "Buy transaction form accepts required cost-basis fields",
+                                                       "Transactions persist with fixed-precision values",
+                                                       "Portfolio calculations update after successful save"
+                                                   ],
+                            "priority":  15
+                        },
+                        {
+                            "id":  "US-016",
+                            "title":  "Git Commit: Implement Buy Transaction and Cost Basis Inputs",
+                            "description":  "Stage all changes and commit to git with message: \u0027feat: add buy transaction flow with cost basis inputs\u0027",
+                            "acceptanceCriteria":  [
+                                                       "All changes are staged",
+                                                       "Changes are committed with a descriptive message"
+                                                   ],
+                            "priority":  16
+                        },
+                        {
+                            "id":  "US-017",
+                            "title":  "Phase 2: Support Edit and Delete with Audit Logging",
+                            "description":  "Allow editing and deleting existing transactions while recording audit events with before and after details.",
+                            "acceptanceCriteria":  [
+                                                       "Existing transactions can be edited and deleted",
+                                                       "Recalculations run after edits and deletions",
+                                                       "Audit records include timestamp and changed fields"
+                                                   ],
+                            "priority":  17
+                        },
+                        {
+                            "id":  "US-018",
+                            "title":  "Git Commit: Support Edit and Delete with Audit Logging",
+                            "description":  "Stage all changes and commit to git with message: \u0027feat: add transaction edit delete and audit event logging\u0027",
+                            "acceptanceCriteria":  [
+                                                       "All changes are staged",
+                                                       "Changes are committed with a descriptive message"
+                                                   ],
+                            "priority":  18
+                        },
+                        {
+                            "id":  "US-019",
+                            "title":  "Phase 2: Implement Sell Transactions and Realized PL",
+                            "description":  "Implement sell lifecycle including proceeds capture, remaining position updates, and realized performance views.",
+                            "acceptanceCriteria":  [
+                                                       "Sell transactions capture date quantity and proceeds",
+                                                       "Remaining quantity and cost basis are updated after sell",
+                                                       "Realized P/L is visible at asset and portfolio levels"
+                                                   ],
+                            "priority":  19
+                        },
+                        {
+                            "id":  "US-020",
+                            "title":  "Git Commit: Implement Sell Transactions and Realized PL",
+                            "description":  "Stage all changes and commit to git with message: \u0027feat: implement sell lifecycle and realized performance calculations\u0027",
+                            "acceptanceCriteria":  [
+                                                       "All changes are staged",
+                                                       "Changes are committed with a descriptive message"
+                                                   ],
+                            "priority":  20
+                        },
+                        {
+                            "id":  "US-021",
+                            "title":  "Phase 2: Add Offline Transaction Capture with Pending Sync",
+                            "description":  "Enable safe transaction capture while offline and mark writes as pending for reconnect synchronization.",
+                            "acceptanceCriteria":  [
+                                                       "Offline-safe buy and sell writes are stored locally",
+                                                       "Queued items display pending sync status",
+                                                       "Users see clear warning that sync will occur after reconnect"
+                                                   ],
+                            "priority":  21
+                        },
+                        {
+                            "id":  "US-022",
+                            "title":  "Git Commit: Add Offline Transaction Capture with Pending Sync",
+                            "description":  "Stage all changes and commit to git with message: \u0027feat: support offline transaction queue with pending sync states\u0027",
+                            "acceptanceCriteria":  [
+                                                       "All changes are staged",
+                                                       "Changes are committed with a descriptive message"
+                                                   ],
+                            "priority":  22
+                        },
+                        {
+                            "id":  "US-023",
+                            "title":  "Phase 2: Build Audit Timeline with Position Snapshots",
+                            "description":  "Provide an audit timeline that shows valuation-relevant change history and pre and post sell snapshots.",
+                            "acceptanceCriteria":  [
+                                                       "Audit timeline lists transaction-related events",
+                                                       "Entries show operation type timestamp and deltas",
+                                                       "Sell events include pre and post position snapshots"
+                                                   ],
+                            "priority":  23
+                        },
+                        {
+                            "id":  "US-024",
+                            "title":  "Git Commit: Build Audit Timeline with Position Snapshots",
+                            "description":  "Stage all changes and commit to git with message: \u0027feat: add audit timeline and position snapshot history views\u0027",
+                            "acceptanceCriteria":  [
+                                                       "All changes are staged",
+                                                       "Changes are committed with a descriptive message"
+                                                   ],
+                            "priority":  24
+                        },
+                        {
+                            "id":  "US-025",
+                            "title":  "Phase 3: Integrate Live Pricing and Valuation Recalculation",
+                            "description":  "Connect market price ingestion to valuation engine and recompute portfolio and asset performance on updates.",
+                            "acceptanceCriteria":  [
+                                                       "Live pricing fetch runs for supported market assets",
+                                                       "Valuation engine recalculates portfolio and asset totals",
+                                                       "Delayed or unavailable pricing is visibly labeled"
+                                                   ],
+                            "priority":  25
+                        },
+                        {
+                            "id":  "US-026",
+                            "title":  "Git Commit: Integrate Live Pricing and Valuation Recalculation",
+                            "description":  "Stage all changes and commit to git with message: \u0027feat: add live pricing ingestion and valuation recalculation pipeline\u0027",
+                            "acceptanceCriteria":  [
+                                                       "All changes are staged",
+                                                       "Changes are committed with a descriptive message"
+                                                   ],
+                            "priority":  26
+                        },
+                        {
+                            "id":  "US-027",
+                            "title":  "Phase 3: Implement Asset Detail Charts with Interval Selection",
+                            "description":  "Build historical asset charts with selectable intervals and allocation drift visibility.",
+                            "acceptanceCriteria":  [
+                                                       "Asset detail chart renders historical values",
+                                                       "Users can select supported time intervals",
+                                                       "Allocation drift is visible for selected intervals"
+                                                   ],
+                            "priority":  27
+                        },
+                        {
+                            "id":  "US-028",
+                            "title":  "Git Commit: Implement Asset Detail Charts with Interval Selection",
+                            "description":  "Stage all changes and commit to git with message: \u0027feat: add asset history charts with interval switching and drift view\u0027",
+                            "acceptanceCriteria":  [
+                                                       "All changes are staged",
+                                                       "Changes are committed with a descriptive message"
+                                                   ],
+                            "priority":  28
+                        },
+                        {
+                            "id":  "US-029",
+                            "title":  "Phase 3: Add Interactive Allocation Pie Chart and Legend",
+                            "description":  "Implement allocation pie chart interactions and legend highlighting with accessible state feedback.",
+                            "acceptanceCriteria":  [
+                                                       "Allocation pie chart shows asset-class contributions",
+                                                       "Tap on segment or legend highlights selected class",
+                                                       "Interaction feedback includes accessible non-color cues"
+                                                   ],
+                            "priority":  29
+                        },
+                        {
+                            "id":  "US-030",
+                            "title":  "Git Commit: Add Interactive Allocation Pie Chart and Legend",
+                            "description":  "Stage all changes and commit to git with message: \u0027feat: implement interactive allocation pie chart and legend highlighting\u0027",
+                            "acceptanceCriteria":  [
+                                                       "All changes are staged",
+                                                       "Changes are committed with a descriptive message"
+                                                   ],
+                            "priority":  30
+                        },
+                        {
+                            "id":  "US-031",
+                            "title":  "Phase 3: Build Realized Unrealized and Combined Performance Views",
+                            "description":  "Expose canonical realized, unrealized, and combined performance summaries across dashboard and asset contexts.",
+                            "acceptanceCriteria":  [
+                                                       "Unrealized and realized totals are presented separately",
+                                                       "Combined total performance is displayed",
+                                                       "Calculations are consistent across all portfolio views"
+                                                   ],
+                            "priority":  31
+                        },
+                        {
+                            "id":  "US-032",
+                            "title":  "Git Commit: Build Realized Unrealized and Combined Performance Views",
+                            "description":  "Stage all changes and commit to git with message: \u0027feat: add realized unrealized and combined performance summaries\u0027",
+                            "acceptanceCriteria":  [
+                                                       "All changes are staged",
+                                                       "Changes are committed with a descriptive message"
+                                                   ],
+                            "priority":  32
+                        },
+                        {
+                            "id":  "US-033",
+                            "title":  "Phase 3: Add Motion for Value and Tab Transitions",
+                            "description":  "Implement meaningful motion for KPI changes, tab transitions, and chart reveals with reduced-motion fallback.",
+                            "acceptanceCriteria":  [
+                                                       "KPI value changes animate without obscuring numeric readability",
+                                                       "Tab transitions communicate context change clearly",
+                                                       "Reduced-motion mode provides clear non-animated alternatives"
+                                                   ],
+                            "priority":  33
+                        },
+                        {
+                            "id":  "US-034",
+                            "title":  "Git Commit: Add Motion for Value and Tab Transitions",
+                            "description":  "Stage all changes and commit to git with message: \u0027feat: implement comprehension focused motion for values and tabs\u0027",
+                            "acceptanceCriteria":  [
+                                                       "All changes are staged",
+                                                       "Changes are committed with a descriptive message"
+                                                   ],
+                            "priority":  34
+                        },
+                        {
+                            "id":  "US-035",
+                            "title":  "Phase 4: Implement Offline Safety Matrix and Guardrails",
+                            "description":  "Enforce safe, guarded, and blocked offline action classes with explicit UX guardrails, queue behavior, and audit preservation for guarded operations.",
+                            "acceptanceCriteria":  [
+                                                       "Safe actions execute offline with correct queue behavior while blocked actions are prevented with reconnect guidance",
+                                                       "Guarded actions require explicit confirmation with risk explanation before execution",
+                                                       "Guarded outcomes preserve before and after details in audit metadata and remain pending until sync success",
+                                                       "Blocked actions create no queue entries and provide actionable retry affordances"
+                                                   ],
+                            "priority":  35
+                        },
+                        {
+                            "id":  "US-036",
+                            "title":  "Git Commit: Implement Offline Safety Matrix and Guardrails",
+                            "description":  "Stage all changes and commit to git with message: \u0027feat: enforce offline action guardrails and safety rules\u0027",
+                            "acceptanceCriteria":  [
+                                                       "All changes are staged",
+                                                       "Changes are committed with a descriptive message"
+                                                   ],
+                            "priority":  36
+                        },
+                        {
+                            "id":  "US-037",
+                            "title":  "Phase 4: Build Pending Queue Dispatch on Reconnect",
+                            "description":  "Automatically dispatch pending offline writes in deterministic order once connectivity is restored.",
+                            "acceptanceCriteria":  [
+                                                       "Reconnect starts automatic queued change dispatch",
+                                                       "Queue processes in deterministic order",
+                                                       "Each operation exposes pending syncing success or failed status"
+                                                   ],
+                            "priority":  37
+                        },
+                        {
+                            "id":  "US-038",
+                            "title":  "Git Commit: Build Pending Queue Dispatch on Reconnect",
+                            "description":  "Stage all changes and commit to git with message: \u0027feat: add reconnect queue dispatch with explicit sync states\u0027",
+                            "acceptanceCriteria":  [
+                                                       "All changes are staged",
+                                                       "Changes are committed with a descriptive message"
+                                                   ],
+                            "priority":  38
+                        },
+                        {
+                            "id":  "US-039",
+                            "title":  "Phase 4: Implement Partial Failure Recovery UX",
+                            "description":  "Add reconnect recovery flows that preserve successful writes while guiding retries for failed queued operations.",
+                            "acceptanceCriteria":  [
+                                                       "Failed queued operations remain retryable after reconnect",
+                                                       "Successful operations remain committed",
+                                                       "UI provides actionable recovery guidance"
+                                                   ],
+                            "priority":  39
+                        },
+                        {
+                            "id":  "US-040",
+                            "title":  "Git Commit: Implement Partial Failure Recovery UX",
+                            "description":  "Stage all changes and commit to git with message: \u0027feat: add reconnect partial failure recovery and retry guidance\u0027",
+                            "acceptanceCriteria":  [
+                                                       "All changes are staged",
+                                                       "Changes are committed with a descriptive message"
+                                                   ],
+                            "priority":  40
+                        },
+                        {
+                            "id":  "US-041",
+                            "title":  "Phase 5: Add Auth Scoped Sync Access and Session Guard",
+                            "description":  "Require authenticated sessions for sync and restore operations, isolate all sync data by account, and persist session-sensitive artifacts in secure device storage.",
+                            "acceptanceCriteria":  [
+                                                       "Unauthenticated sync and restore requests are blocked",
+                                                       "Authenticated user context gates sync and restore operations",
+                                                       "Sync paths are account namespaced",
+                                                       "Session-sensitive artifacts are stored in secure device storage"
+                                                   ],
+                            "priority":  41
+                        },
+                        {
+                            "id":  "US-042",
+                            "title":  "Git Commit: Add Auth Scoped Sync Access and Session Guard",
+                            "description":  "Stage all changes and commit to git with message: \u0027feat: enforce auth scoped access for sync and restore flows\u0027",
+                            "acceptanceCriteria":  [
+                                                       "All changes are staged",
+                                                       "Changes are committed with a descriptive message"
+                                                   ],
+                            "priority":  42
+                        },
+                        {
+                            "id":  "US-043",
+                            "title":  "Phase 5: Enforce Canonical Sync Event Schema Contract",
+                            "description":  "Implement and validate the canonical sync event contract, including required metadata fields, naming convention, idempotency keys, lifecycle statuses, and major-version compatibility rules.",
+                            "acceptanceCriteria":  [
+                                                       "All sync events include required fields eventId portfolioId deviceId occurredAt schemaVersion idempotencyKey eventType status and payload",
+                                                       "Event names follow domain.entity.action.v1 convention across producers and consumers",
+                                                       "Status lifecycle uses pending syncing success and failed with optional error envelope on failed events",
+                                                       "Producer and consumer contract tests validate required fields version compatibility and idempotent retry behavior"
+                                                   ],
+                            "priority":  43
+                        },
+                        {
+                            "id":  "US-044",
+                            "title":  "Git Commit: Enforce Canonical Sync Event Schema Contract",
+                            "description":  "Stage all changes and commit to git with message: \u0027feat: enforce canonical sync event schema and version compatibility checks\u0027",
+                            "acceptanceCriteria":  [
+                                                       "All changes are staged",
+                                                       "Changes are committed with a descriptive message"
+                                                   ],
+                            "priority":  44
+                        },
+                        {
+                            "id":  "US-045",
+                            "title":  "Phase 5: Build Snapshot and Change Log Sync Pipeline",
+                            "description":  "Implement backup transport and storage flow using periodic snapshots and append-only change logs, targeting Google Drive for backup storage, and publish sync progress states from the dispatch pipeline.",
+                            "acceptanceCriteria":  [
+                                                       "Backup artifacts are written to Google Drive",
+                                                       "Backup flow stores current snapshot artifacts and append-only change logs",
+                                                       "Dispatch pipeline updates sync progress states for pending syncing success and failed",
+                                                       "Pipeline execution is deterministic and resilient across reconnect cycles"
+                                                   ],
+                            "priority":  45
+                        },
+                        {
+                            "id":  "US-046",
+                            "title":  "Git Commit: Build Snapshot and Change Log Sync Pipeline",
+                            "description":  "Stage all changes and commit to git with message: \u0027feat: implement snapshot and append only change log sync pipeline\u0027",
+                            "acceptanceCriteria":  [
+                                                       "All changes are staged",
+                                                       "Changes are committed with a descriptive message"
+                                                   ],
+                            "priority":  46
+                        },
+                        {
+                            "id":  "US-047",
+                            "title":  "Phase 5: Implement Device Restore with Integrity Verification",
+                            "description":  "Build restore workflow for new devices that rehydrates holdings history and audit data with integrity checks.",
+                            "acceptanceCriteria":  [
+                                                       "Restore flow rehydrates holdings and transactions",
+                                                       "Audit history is restored with continuity",
+                                                       "Restore completion includes integrity verification before success"
+                                                   ],
+                            "priority":  47
+                        },
+                        {
+                            "id":  "US-048",
+                            "title":  "Git Commit: Implement Device Restore with Integrity Verification",
+                            "description":  "Stage all changes and commit to git with message: \u0027feat: add device restore workflow with integrity checks\u0027",
+                            "acceptanceCriteria":  [
+                                                       "All changes are staged",
+                                                       "Changes are committed with a descriptive message"
+                                                   ],
+                            "priority":  48
+                        },
+                        {
+                            "id":  "US-049",
+                            "title":  "Phase 5: Add Hybrid Conflict Resolution Outcomes",
+                            "description":  "Implement conflict policy where non-financial metadata uses LWW and financial events use append-only reconciliation.",
+                            "acceptanceCriteria":  [
+                                                       "Conflict resolution applies LWW only to non-financial metadata",
+                                                       "Financial conflict handling preserves append-only event history",
+                                                       "Conflict outcomes are visible to users"
+                                                   ],
+                            "priority":  49
+                        },
+                        {
+                            "id":  "US-050",
+                            "title":  "Git Commit: Add Hybrid Conflict Resolution Outcomes",
+                            "description":  "Stage all changes and commit to git with message: \u0027feat: implement hybrid sync conflict resolution policy\u0027",
+                            "acceptanceCriteria":  [
+                                                       "All changes are staged",
+                                                       "Changes are committed with a descriptive message"
+                                                   ],
+                            "priority":  50
+                        },
+                        {
+                            "id":  "US-051",
+                            "title":  "Phase 5: Implement Sync Reliability Telemetry and Recovery Controls",
+                            "description":  "Capture structured sync operation telemetry and provide safe retry controls for recoverable failures without redefining event-schema contracts.",
+                            "acceptanceCriteria":  [
+                                                       "Sync attempts outcomes and classified error categories are logged with trace context",
+                                                       "Recovery controls allow safe retry without data loss or status regression",
+                                                       "Operational telemetry supports diagnosis of repeated failures and recovery outcomes"
+                                                   ],
+                            "priority":  51
+                        },
+                        {
+                            "id":  "US-052",
+                            "title":  "Git Commit: Implement Sync Reliability Telemetry and Recovery Controls",
+                            "description":  "Stage all changes and commit to git with message: \u0027feat: add sync telemetry and user recovery retry controls\u0027",
+                            "acceptanceCriteria":  [
+                                                       "All changes are staged",
+                                                       "Changes are committed with a descriptive message"
+                                                   ],
+                            "priority":  52
+                        },
+                        {
+                            "id":  "US-053",
+                            "title":  "Phase 6: Build Notification Permission and Channel Management",
+                            "description":  "Implement notification permission handling and channel setup with clear preference state management, including offline-safe guarded behavior for permission changes.",
+                            "acceptanceCriteria":  [
+                                                       "Permission grant deny and changes update local preference state",
+                                                       "Notification channels are registered for enabled states",
+                                                       "Settings reflect current permission and channel state",
+                                                       "Offline permission changes follow guarded behavior with explicit warning and pending-state feedback"
+                                                   ],
+                            "priority":  53
+                        },
+                        {
+                            "id":  "US-054",
+                            "title":  "Git Commit: Build Notification Permission and Channel Management",
+                            "description":  "Stage all changes and commit to git with message: \u0027feat: add notification permission and channel setup flow\u0027",
+                            "acceptanceCriteria":  [
+                                                       "All changes are staged",
+                                                       "Changes are committed with a descriptive message"
+                                                   ],
+                            "priority":  54
+                        },
+                        {
+                            "id":  "US-055",
+                            "title":  "Phase 6: Implement Critical Sync State Notifications",
+                            "description":  "Deliver important-only notifications for sync failures restore completion and other critical sync states.",
+                            "acceptanceCriteria":  [
+                                                       "Critical sync events trigger notifications",
+                                                       "Notification payload contains clear user context",
+                                                       "Notification deep-links to relevant status screen"
+                                                   ],
+                            "priority":  55
+                        },
+                        {
+                            "id":  "US-056",
+                            "title":  "Git Commit: Implement Critical Sync State Notifications",
+                            "description":  "Stage all changes and commit to git with message: \u0027feat: deliver important only sync state notifications\u0027",
+                            "acceptanceCriteria":  [
+                                                       "All changes are staged",
+                                                       "Changes are committed with a descriptive message"
+                                                   ],
+                            "priority":  56
+                        },
+                        {
+                            "id":  "US-057",
+                            "title":  "Phase 6: Add Milestone Alert Framework for Future Expansion",
+                            "description":  "Create an extensible notification framework for portfolio milestone alerts without breaking existing notification flows.",
+                            "acceptanceCriteria":  [
+                                                       "Milestone rule evaluation can emit alert events",
+                                                       "Milestone alerts reuse shared notification pipeline",
+                                                       "Framework supports adding new alert types without contract changes"
+                                                   ],
+                            "priority":  57
+                        },
+                        {
+                            "id":  "US-058",
+                            "title":  "Git Commit: Add Milestone Alert Framework for Future Expansion",
+                            "description":  "Stage all changes and commit to git with message: \u0027feat: add extensible milestone alert framework\u0027",
+                            "acceptanceCriteria":  [
+                                                       "All changes are staged",
+                                                       "Changes are committed with a descriptive message"
+                                                   ],
+                            "priority":  58
+                        }
+                    ]
+}

@@ -1,0 +1,20 @@
+{
+  "expo": {
+    "name": "PortfolioTracker",
+    "slug": "portfolio-tracker",
+    "scheme": "portfoliotracker",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "plugins": [
+      "expo-router",
+      "expo-font"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    },
+    "android": {
+      "package": "com.kiet.portfoliotracker"
+    }
+  }
+}

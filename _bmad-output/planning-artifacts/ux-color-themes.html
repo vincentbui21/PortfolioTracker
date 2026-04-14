@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PortfolioTracker UX Color Themes</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg-0: #0d120d;
+      --bg-1: #131b12;
+      --card: rgba(34, 41, 33, 0.72);
+      --card-border: rgba(213, 230, 203, 0.12);
+      --text: #edf2e7;
+      --muted: #a8b4a2;
+      --lime: #c2f322;
+      --lime-soft: #a3d81a;
+      --profit: #c8ff3a;
+      --loss: #ff5f76;
+      --line: rgba(255, 255, 255, 0.12);
+    }
+    body {
+      margin: 0;
+      font-family: "SF Pro Display", "Segoe UI", Tahoma, sans-serif;
+      background: radial-gradient(circle at 20% 10%, #273823 0%, #141c13 45%, #0d120d 100%);
+      color: var(--text);
+    }
+    .wrap {
+      max-width: 1100px;
+      margin: 24px auto;
+      padding: 0 16px 32px;
+    }
+    h1 { margin: 0 0 12px; }
+    p { margin: 0 0 24px; color: var(--muted); }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+      gap: 16px;
+    }
+    .theme {
+      background: var(--card);
+      border-radius: 20px;
+      overflow: hidden;
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.35);
+      border: 1px solid var(--card-border);
+      backdrop-filter: blur(6px);
+    }
+    .bar {
+      height: 96px;
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+    }
+    .content { padding: 14px; }
+    .name { font-weight: 700; margin-bottom: 6px; }
+    .meta { font-size: 13px; color: var(--muted); }
+    .chip-row { margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap; }
+    .chip {
+      border-radius: 999px;
+      padding: 4px 10px;
+      font-size: 12px;
+      color: #0f140f;
+      font-weight: 700;
+    }
+    .mini {
+      margin-top: 10px;
+      border-top: 1px solid var(--line);
+      padding-top: 10px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>PortfolioTracker Color Theme Explorer</h1>
+    <p>Reference-aligned dark finance themes with neon-lime highlights, soft-glass cards, and high-contrast performance accents.</p>
+
+    <div class="grid">
+      <section class="theme">
+        <div class="bar">
+          <div style="background:#121a12"></div><div style="background:#202a1f"></div><div style="background:#c2f322"></div><div style="background:#ff5f76"></div>
+        </div>
+        <div class="content">
+          <div class="name">Neon Ledger</div>
+          <div class="meta">Closest to the reference: dark shell, neon lime CTA/data cards, and cinematic contrast.</div>
+          <div class="chip-row">
+            <span class="chip" style="background:#c2f322">Primary</span><span class="chip" style="background:#7ea40f">Accent</span><span class="chip" style="background:#d2ff42">Gain</span><span class="chip" style="background:#ff6f85">Loss</span>
+          </div>
+          <div class="mini"><div>Card Glass: 72%</div><div>Corner Radius: 20px</div></div>
+        </div>
+      </section>
+
+      <section class="theme">
+        <div class="bar">
+          <div style="background:#101710"></div><div style="background:#1f281d"></div><div style="background:#b5eb14"></div><div style="background:#f85b72"></div>
+        </div>
+        <div class="content">
+          <div class="name">Chart Pulse</div>
+          <div class="meta">Slightly brighter lime and stronger chart-line emphasis for active daily monitoring.</div>
+          <div class="chip-row">
+            <span class="chip" style="background:#b5eb14">Primary</span><span class="chip" style="background:#6f940d">Accent</span><span class="chip" style="background:#c9ff35">Gain</span><span class="chip" style="background:#f85b72">Loss</span>
+          </div>
+          <div class="mini"><div>Chart Priority: High</div><div>Density: Medium</div></div>
+        </div>
+      </section>
+
+      <section class="theme">
+        <div class="bar">
+          <div style="background:#171c17"></div><div style="background:#2b332a"></div><div style="background:#a1d812"></div><div style="background:#f0627c"></div>
+        </div>
+        <div class="content">
+          <div class="name">Muted Wealth</div>
+          <div class="meta">Quieter lime with elevated neutral cards for long-session readability and less glow.</div>
+          <div class="chip-row">
+            <span class="chip" style="background:#a1d812">Primary</span><span class="chip" style="background:#6a8d10">Accent</span><span class="chip" style="background:#bcf83a">Gain</span><span class="chip" style="background:#f0627c">Loss</span>
+          </div>
+          <div class="mini"><div>Glow: Low</div><div>Contrast: AA+</div></div>
+        </div>
+      </section>
+
+      <section class="theme">
+        <div class="bar">
+          <div style="background:#131b12"></div><div style="background:#222d21"></div><div style="background:#d3ff3a"></div><div style="background:#ff7387"></div>
+        </div>
+        <div class="content">
+          <div class="name">Premium Growth</div>
+          <div class="meta">Most vivid premium variation with brighter action surfaces for quick tap targets.</div>
+          <div class="chip-row">
+            <span class="chip" style="background:#d3ff3a">Primary</span><span class="chip" style="background:#86ad16">Accent</span><span class="chip" style="background:#dcff63">Gain</span><span class="chip" style="background:#ff7387">Loss</span>
+          </div>
+          <div class="mini"><div>CTA Clarity: Max</div><div>Visual Energy: High</div></div>
+        </div>
+      </section>
+    </div>
+  </div>
+</body>
+</html>

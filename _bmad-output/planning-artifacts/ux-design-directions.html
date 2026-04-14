@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PortfolioTracker Design Directions</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #10150f;
+      --bg-soft: #1c251a;
+      --card: #1b2219;
+      --card-2: #242c22;
+      --line: rgba(255, 255, 255, 0.12);
+      --text: #eef4ea;
+      --muted: #a5b2a0;
+      --lime: #c2f322;
+      --lime-2: #b0e51d;
+      --danger: #ff6b82;
+    }
+    body {
+      margin: 0;
+      font-family: "SF Pro Display", "Segoe UI", Tahoma, sans-serif;
+      background: radial-gradient(circle at 20% 0%, #2d3f25 0%, #141b13 42%, #0f140f 100%);
+      color: var(--text);
+    }
+    .wrap { max-width: 1200px; margin: 20px auto; padding: 0 14px 26px; }
+    h1 { margin: 0 0 8px; }
+    p { margin: 0 0 18px; color: var(--muted); }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 14px;
+    }
+    .card {
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 20px;
+      background: rgba(23, 29, 21, 0.82);
+      box-shadow: 0 16px 26px rgba(0, 0, 0, 0.35);
+      overflow: hidden;
+      backdrop-filter: blur(6px);
+    }
+    .head {
+      padding: 10px 12px;
+      font-weight: 700;
+      color: #0e140d;
+    }
+    .screen {
+      padding: 10px;
+      display: grid;
+      gap: 8px;
+      background: linear-gradient(180deg, var(--bg-soft) 0%, var(--bg) 100%);
+      min-height: 200px;
+    }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .blk {
+      border-radius: 10px;
+      height: 26px;
+      background: var(--card-2);
+      border: 1px solid var(--line);
+    }
+    .wide { height: 44px; }
+    .lime { background: linear-gradient(180deg, var(--lime) 0%, var(--lime-2) 100%); border-color: rgba(0, 0, 0, 0.08); }
+    .footer { padding: 10px 12px; font-size: 13px; color: var(--muted); }
+    .dots { display: flex; gap: 6px; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--line); }
+    .dot.ok { background: var(--lime); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>PortfolioTracker Design Direction Showcase</h1>
+    <p>Reference-led explorations based on neon-lime accents, dark gradients, and compact finance interactions.</p>
+
+    <div class="grid">
+      <article class="card"><div class="head" style="background:#c2f322">A. Neon Dashboard</div><div class="screen"><div class="row"><div class="blk"></div><div class="blk"></div></div><div class="blk wide lime"></div><div class="row"><div class="blk"></div><div class="blk"></div></div><div class="dots"><span class="dot ok"></span><span class="dot"></span><span class="dot"></span></div></div><div class="footer">Closest match to reference hero cards and high-impact actions.</div></article>
+      <article class="card"><div class="head" style="background:#b6ea17">B. Card Stack Focus</div><div class="screen"><div class="blk"></div><div class="blk wide"></div><div class="blk lime"></div><div class="blk"></div><div class="dots"><span class="dot ok"></span><span class="dot ok"></span><span class="dot"></span></div></div><div class="footer">Layered cards with soft blur and dense asset list rhythm.</div></article>
+      <article class="card"><div class="head" style="background:#c9f93b">C. Chart Priority</div><div class="screen"><div class="blk wide lime"></div><div class="blk wide"></div><div class="row"><div class="blk"></div><div class="blk"></div></div><div class="dots"><span class="dot ok"></span><span class="dot"></span><span class="dot"></span></div></div><div class="footer">Large trend area first, actions secondary, ideal for daily check flow.</div></article>
+      <article class="card"><div class="head" style="background:#bcee1e">D. Trust Strip First</div><div class="screen"><div class="blk"></div><div class="row"><div class="blk lime"></div><div class="blk"></div></div><div class="blk wide"></div><div class="blk"></div><div class="dots"><span class="dot ok"></span><span class="dot ok"></span><span class="dot ok"></span></div></div><div class="footer">Prominent network/freshness/status strip above asset content.</div></article>
+      <article class="card"><div class="head" style="background:#d0ff4d">E. Action Cluster</div><div class="screen"><div class="row"><div class="blk lime"></div><div class="blk lime"></div></div><div class="blk"></div><div class="blk"></div><div class="blk wide"></div></div><div class="footer">Buy, transfer, exchange cluster modeled from attached reference.</div></article>
+      <article class="card"><div class="head" style="background:#c5f427">F. Timeline Blend</div><div class="screen"><div class="blk"></div><div class="blk"></div><div class="row"><div class="blk"></div><div class="blk"></div></div><div class="blk wide lime"></div></div><div class="footer">Combines overview, stats, and history with lower visual fatigue.</div></article>
+      <article class="card"><div class="head" style="background:#c0f01f">G. Compact Pro</div><div class="screen"><div class="blk wide"></div><div class="row"><div class="blk"></div><div class="blk"></div></div><div class="blk"></div><div class="blk lime"></div></div><div class="footer">Higher density variant for fast scanning of more symbols.</div></article>
+      <article class="card"><div class="head" style="background:#d6ff58">H. Soft Glow Premium</div><div class="screen"><div class="blk lime"></div><div class="blk"></div><div class="blk wide"></div><div class="row"><div class="blk"></div><div class="blk"></div></div></div><div class="footer">Most premium visual polish with restrained glow and rounded geometry.</div></article>
+    </div>
+  </div>
+</body>
+</html>

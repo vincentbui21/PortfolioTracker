@@ -1,0 +1,18 @@
+# RALPH Runner task state
+.ralph/
+
+# Node / Expo
+node_modules/
+.expo/
+.expo-shared/
+.eas/
+dist/
+web-build/
+
+# Local environment files
+.env
+.env.*
+
+# Android build output
+android/.gradle/
+android/build/
