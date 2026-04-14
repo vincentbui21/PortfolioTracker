@@ -12,6 +12,13 @@ import Svg, { Circle, Path } from "react-native-svg";
 import { breakpoints } from "@/src/theme/design-tokens";
 import { useReducedMotion } from "@/src/hooks/use-reduced-motion";
 
+type GuardedConfirmationState = {
+  action: "edit" | "delete";
+  transactionId: string;
+  riskMessage: string;
+  guidance: string;
+};
+
 export default function DashboardScreen() {
   const { width } = useWindowDimensions();
   const holdings = usePortfolioStore((state) => state.holdings);
@@ -89,6 +96,7 @@ export default function DashboardScreen() {
   const [sellProceeds, setSellProceeds] = useState("");
   const [sellTradeDate, setSellTradeDate] = useState(getTodayDateIso());
   const [sellFeedback, setSellFeedback] = useState<string | null>(null);
+  const [guardedConfirmation, setGuardedConfirmation] = useState<GuardedConfirmationState | null>(null);
 
   useEffect(() => {
     if (buySymbols.length > 0 && !buySymbols.includes(buySymbol)) {
@@ -134,8 +142,18 @@ export default function DashboardScreen() {
     setBuyFeedback("Editing existing transaction. Save to apply changes.");
   }
 
-  async function handleDeleteTransaction(transactionId: string) {
-    const result = await deleteTransaction(transactionId);
+  async function handleDeleteTransaction(transactionId: string, offlineGuardAcknowledged = false) {
+    const result = await deleteTransaction(transactionId, { offlineGuardAcknowledged });
+
+    if (!result.success && result.guardrail?.class === "guarded" && result.guardrail.requiresConfirmation) {
+      setGuardedConfirmation({
+        action: "delete",
+        transactionId,
+        riskMessage: result.error,
+        guidance: result.guardrail.retryGuidance ?? "Confirm to continue offline or reconnect first."
+      });
+      return;
+    }
 
     if (!result.success) {
       setBuyFeedback(result.error);
@@ -201,7 +219,8 @@ export default function DashboardScreen() {
           quantity,
           investedAmount,
           tradeDate: buyTradeDate,
-          acquisitionFees
+          acquisitionFees,
+          offlineGuardAcknowledged: false
         })
       : await addBuyTransaction({
           symbol: buySymbol,
@@ -210,6 +229,51 @@ export default function DashboardScreen() {
           tradeDate: buyTradeDate,
           acquisitionFees
         });
+
+    if (!result.success && result.guardrail?.class === "guarded" && result.guardrail.requiresConfirmation && editingTransactionId) {
+      setGuardedConfirmation({
+        action: "edit",
+        transactionId: editingTransactionId,
+        riskMessage: result.error,
+        guidance: result.guardrail.retryGuidance ?? "Confirm to continue offline or reconnect first."
+      });
+      return;
+    }
+
+    if (!result.success) {
+      setBuyFeedback(result.error);
+      return;
+    }
+
+    setBuyFeedback(result.message);
+    resetTransactionForm();
+    setIsTransactionFormVisible(false);
+  }
+
+  async function handleConfirmGuardedAction() {
+    if (!guardedConfirmation) {
+      return;
+    }
+
+    if (guardedConfirmation.action === "delete") {
+      await handleDeleteTransaction(guardedConfirmation.transactionId, true);
+      setGuardedConfirmation(null);
+      return;
+    }
+
+    const quantity = Number(buyQuantity);
+    const investedAmount = Number(buyInvestedAmount);
+    const acquisitionFees = Number(buyAcquisitionFees);
+    const result = await editTransaction({
+      transactionId: guardedConfirmation.transactionId,
+      quantity,
+      investedAmount,
+      tradeDate: buyTradeDate,
+      acquisitionFees,
+      offlineGuardAcknowledged: true
+    });
+
+    setGuardedConfirmation(null);
 
     if (!result.success) {
       setBuyFeedback(result.error);
@@ -361,6 +425,24 @@ export default function DashboardScreen() {
                   <Text style={styles.refreshActionText}>{isRefreshing ? "Refreshing..." : "Refresh values"}</Text>
                 </Pressable>
               </View>
+
+              {isOffline ? (
+                <View style={styles.blockedActionHintCard}>
+                  <Text style={styles.blockedActionHintTitle}>Refresh blocked while offline</Text>
+                  <Text style={styles.blockedActionHintBody}>Reconnect to run live pricing refresh, then tap Refresh values.</Text>
+                  <Pressable
+                    onPress={() => {
+                      void refreshPortfolio();
+                    }}
+                    style={({ pressed }) => [styles.blockedActionHintButton, pressed && !isReducedMotionEnabled ? styles.inlineActionPressed : undefined]}
+                    accessibilityRole="button"
+                    accessibilityLabel="Retry refresh guidance"
+                    accessibilityHint="Replays the blocked refresh request and shows reconnect guidance."
+                  >
+                    <Text style={styles.blockedActionHintButtonText}>Retry refresh request</Text>
+                  </Pressable>
+                </View>
+              ) : null}
 
               {refreshError ? (
                 <Text
@@ -712,9 +794,65 @@ export default function DashboardScreen() {
                       {buyFeedback}
                     </Text>
                   ) : null}
+
+                  {guardedConfirmation?.action === "edit" ? (
+                    <View style={styles.guardrailCard}>
+                      <Text style={styles.guardrailTitle}>Guarded offline edit</Text>
+                      <Text style={styles.guardrailBody}>{guardedConfirmation.riskMessage}</Text>
+                      <Text style={styles.guardrailBody}>{guardedConfirmation.guidance}</Text>
+                      <View style={styles.guardrailActions}>
+                        <Pressable
+                          onPress={() => {
+                            void handleConfirmGuardedAction();
+                          }}
+                          style={({ pressed }) => [styles.guardrailConfirmAction, pressed && !isReducedMotionEnabled ? styles.inlineActionPressed : undefined]}
+                          accessibilityRole="button"
+                          accessibilityLabel="Confirm guarded edit offline"
+                        >
+                          <Text style={styles.guardrailConfirmText}>Confirm edit offline</Text>
+                        </Pressable>
+                        <Pressable
+                          onPress={() => setGuardedConfirmation(null)}
+                          style={({ pressed }) => [styles.guardrailCancelAction, pressed && !isReducedMotionEnabled ? styles.inlineActionPressed : undefined]}
+                          accessibilityRole="button"
+                          accessibilityLabel="Cancel guarded edit"
+                        >
+                          <Text style={styles.guardrailCancelText}>Cancel</Text>
+                        </Pressable>
+                      </View>
+                    </View>
+                  ) : null}
                 </View>
               ) : null}
             </GlassCard>
+
+            {guardedConfirmation?.action === "delete" ? (
+              <GlassCard style={styles.guardrailModalCard} accessible accessibilityRole="alert" accessibilityLabel="Guarded offline delete confirmation required.">
+                <Text style={styles.guardrailTitle}>Guarded offline delete</Text>
+                <Text style={styles.guardrailBody}>{guardedConfirmation.riskMessage}</Text>
+                <Text style={styles.guardrailBody}>{guardedConfirmation.guidance}</Text>
+                <View style={styles.guardrailActions}>
+                  <Pressable
+                    onPress={() => {
+                      void handleConfirmGuardedAction();
+                    }}
+                    style={({ pressed }) => [styles.guardrailConfirmAction, pressed && !isReducedMotionEnabled ? styles.inlineActionPressed : undefined]}
+                    accessibilityRole="button"
+                    accessibilityLabel="Confirm guarded delete offline"
+                  >
+                    <Text style={styles.guardrailConfirmText}>Confirm delete offline</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => setGuardedConfirmation(null)}
+                    style={({ pressed }) => [styles.guardrailCancelAction, pressed && !isReducedMotionEnabled ? styles.inlineActionPressed : undefined]}
+                    accessibilityRole="button"
+                    accessibilityLabel="Cancel guarded delete"
+                  >
+                    <Text style={styles.guardrailCancelText}>Cancel</Text>
+                  </Pressable>
+                </View>
+              </GlassCard>
+            ) : null}
 
             <GlassCard style={styles.transactionCard} accessible accessibilityRole="summary" accessibilityLabel="Sell transaction form" accessibilityHint="Enter quantity, proceeds, and date to save a sell transaction.">
               <View style={styles.transactionHeaderRow}>

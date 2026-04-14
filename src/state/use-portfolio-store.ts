@@ -59,6 +59,7 @@ export type EditTransactionInput = {
 	investedAmount: number;
 	tradeDate: string;
 	acquisitionFees: number;
+	offlineGuardAcknowledged?: boolean;
 };
 
 export type SellTransactionInput = {
@@ -70,8 +71,29 @@ export type SellTransactionInput = {
 
 type TransactionActionResult = Promise<
 	| { success: true; pendingSync: boolean; message: string }
-	| { success: false; error: string }
+	| { success: false; error: string; guardrail?: { class: "guarded" | "blocked"; requiresConfirmation?: boolean; retryGuidance?: string } }
 >;
+
+type OfflineActionClass = "safe" | "guarded" | "blocked";
+
+type GuardedOfflineQueueStatus = "pending" | "syncing" | "success" | "failed";
+
+type GuardedOfflineQueueEntry = {
+	id: string;
+	actionType: "transaction.update" | "transaction.delete";
+	actionClass: OfflineActionClass;
+	status: GuardedOfflineQueueStatus;
+	symbol: string;
+	riskNote: string;
+	createdAt: string;
+	auditMetadata: {
+		transactionId: string;
+		before: TransactionRecordValues | null;
+		after: TransactionRecordValues | null;
+		beforePosition: TransactionPositionSnapshot | null;
+		afterPosition: TransactionPositionSnapshot | null;
+	};
+};
 
 type BuyTransactionRecord = BuyTransaction;
 type SellTransactionRecord = SellTransaction;
@@ -344,10 +366,15 @@ function normalizeSellTransactionValues({
 	};
 }
 
-function countPendingSyncItems(transactions: SyncableTransaction[], sellTransactions: SyncableTransaction[]) {
+function countPendingSyncItems(
+	transactions: SyncableTransaction[],
+	sellTransactions: SyncableTransaction[],
+	guardedQueue: GuardedOfflineQueueEntry[] = []
+) {
 	return (
 		transactions.filter((transaction) => transaction.syncStatus === "pending").length +
-		sellTransactions.filter((transaction) => transaction.syncStatus === "pending").length
+		sellTransactions.filter((transaction) => transaction.syncStatus === "pending").length +
+		guardedQueue.filter((entry) => entry.status === "pending" || entry.status === "syncing" || entry.status === "failed").length
 	);
 }
 
@@ -845,13 +872,14 @@ type PortfolioStore = typeof portfolioFixtures & {
 	combinedGainLossPercent: number;
 	unrealizedGainLossBySymbol: Record<string, number>;
 	combinedGainLossBySymbol: Record<string, number>;
+	guardedOfflineQueue: GuardedOfflineQueueEntry[];
 	selectedAssetClass: typeof portfolioFixtures.selectedAssetClass;
 	setLoading: (isLoading: boolean) => void;
 	refreshPortfolio: () => Promise<void>;
 	addBuyTransaction: (input: BuyTransactionInput) => TransactionActionResult;
 	addSellTransaction: (input: SellTransactionInput) => TransactionActionResult;
 	editTransaction: (input: EditTransactionInput) => TransactionActionResult;
-	deleteTransaction: (transactionId: string) => TransactionActionResult;
+	deleteTransaction: (transactionId: string, options?: { offlineGuardAcknowledged?: boolean }) => TransactionActionResult;
 	setLocalActionPending: (isLocalActionPending: boolean) => void;
 	setOffline: (isOffline: boolean) => void;
 	setDataStale: (isDataStale: boolean) => void;
@@ -880,6 +908,7 @@ export const usePortfolioStore = create<PortfolioStore>()(
 		combinedGainLossPercent: portfolioFixtures.overallGainLossPercent,
 		unrealizedGainLossBySymbol: deriveUnrealizedGainLossBySymbol(portfolioFixtures.holdings as PricingAwareHolding[]),
 		combinedGainLossBySymbol: deriveUnrealizedGainLossBySymbol(portfolioFixtures.holdings as PricingAwareHolding[]),
+		guardedOfflineQueue: [],
 		selectedAssetClass: portfolioFixtures.selectedAssetClass,
 		setLoading: (isLoading) => set({ isLoading }),
 		refreshPortfolio: async () => {
@@ -892,8 +921,8 @@ export const usePortfolioStore = create<PortfolioStore>()(
 			if (previous.isOffline) {
 				set({
 					isDataStale: true,
-					refreshError: "Live pricing is unavailable while offline. Showing cached values.",
-					pricingStatusMessage: "Live pricing is unavailable while offline. Showing cached values.",
+					refreshError: "Live pricing refresh is blocked while offline. Reconnect, then tap Refresh values to retry.",
+					pricingStatusMessage: "Live pricing refresh blocked offline. Reconnect and retry refresh.",
 					lastUpdatedAt: previous.lastUpdatedAt
 				});
 
@@ -998,7 +1027,7 @@ export const usePortfolioStore = create<PortfolioStore>()(
 				realizedGainLossBySymbol: realizedTotals.realizedGainLossBySymbol
 			});
 			const now = new Date();
-			const pendingSyncCount = countPendingSyncItems(nextTransactions, currentState.sellTransactions);
+			const pendingSyncCount = countPendingSyncItems(nextTransactions, currentState.sellTransactions, currentState.guardedOfflineQueue);
 
 			const nextDayChange = roundCurrency(portfolioSnapshot.totalValue - currentState.totalValue);
 			const nextDayChangePercent = currentState.totalValue > 0 ? roundCurrency((nextDayChange / currentState.totalValue) * 100) : 0;
@@ -1142,7 +1171,7 @@ export const usePortfolioStore = create<PortfolioStore>()(
 				realizedGainLossBySymbol: realizedTotals.realizedGainLossBySymbol
 			});
 			const now = new Date();
-			const pendingSyncCount = countPendingSyncItems(stateBeforeSell.transactions, nextSellTransactions);
+			const pendingSyncCount = countPendingSyncItems(stateBeforeSell.transactions, nextSellTransactions, stateBeforeSell.guardedOfflineQueue);
 			const nextDayChange = roundCurrency(portfolioSnapshot.totalValue - stateBeforeSell.totalValue);
 			const nextDayChangePercent = stateBeforeSell.totalValue > 0 ? roundCurrency((nextDayChange / stateBeforeSell.totalValue) * 100) : 0;
 
@@ -1227,6 +1256,20 @@ export const usePortfolioStore = create<PortfolioStore>()(
 			await delay(200);
 
 			const currentState = get();
+
+			if (currentState.isOffline && !input.offlineGuardAcknowledged) {
+				set({ isLocalActionPending: false });
+				return {
+					success: false,
+					error: "Offline guardrail: editing transaction metadata can affect cost basis history before sync. Confirm to continue.",
+					guardrail: {
+						class: "guarded",
+						requiresConfirmation: true,
+						retryGuidance: "Review the risk note and confirm edit to queue this guarded action offline."
+					}
+				};
+			}
+
 			const existingTransaction = currentState.transactions.find((transaction) => transaction.id === transactionId);
 
 			if (!existingTransaction) {
@@ -1295,7 +1338,38 @@ export const usePortfolioStore = create<PortfolioStore>()(
 			}
 
 			const now = new Date();
-			const pendingSyncCount = countPendingSyncItems(nextTransactions, currentState.sellTransactions);
+			const guardedQueueEntry: GuardedOfflineQueueEntry | null = currentState.isOffline
+				? {
+					id: `guarded-${now.getTime()}-${transactionId}`,
+					actionType: "transaction.update",
+					actionClass: "guarded",
+					status: "pending",
+					symbol: updatedTransaction.symbol,
+					riskNote: "Editing transaction metadata while offline can temporarily diverge valuation history until sync succeeds.",
+					createdAt: now.toISOString(),
+					auditMetadata: {
+						transactionId,
+						before: {
+							quantity: existingTransaction.quantity,
+							investedAmount: existingTransaction.investedAmount,
+							acquisitionFees: existingTransaction.acquisitionFees,
+							tradeDate: existingTransaction.tradeDate,
+							unitPrice: existingTransaction.unitPrice
+						},
+						after: {
+							quantity: updatedTransaction.quantity,
+							investedAmount: updatedTransaction.investedAmount,
+							acquisitionFees: updatedTransaction.acquisitionFees,
+							tradeDate: updatedTransaction.tradeDate,
+							unitPrice: updatedTransaction.unitPrice
+						},
+						beforePosition,
+						afterPosition
+					}
+				}
+				: null;
+			const nextGuardedQueue = guardedQueueEntry ? [guardedQueueEntry, ...currentState.guardedOfflineQueue] : currentState.guardedOfflineQueue;
+			const pendingSyncCount = countPendingSyncItems(nextTransactions, currentState.sellTransactions, nextGuardedQueue);
 			const nextDayChange = roundCurrency(portfolioSnapshot.totalValue - currentState.totalValue);
 			const nextDayChangePercent = currentState.totalValue > 0 ? roundCurrency((nextDayChange / currentState.totalValue) * 100) : 0;
 
@@ -1304,6 +1378,7 @@ export const usePortfolioStore = create<PortfolioStore>()(
 				...canonicalPerformance,
 				transactions: nextTransactions,
 				sellTransactions: currentState.sellTransactions,
+				guardedOfflineQueue: nextGuardedQueue,
 				realizedGainLoss: realizedTotals.realizedGainLoss,
 				realizedCostBasis: realizedTotals.realizedCostBasis,
 				realizedGainLossPercent: realizedTotals.realizedGainLossPercent,
@@ -1366,14 +1441,14 @@ export const usePortfolioStore = create<PortfolioStore>()(
 			return {
 				success: true,
 				pendingSync: updatedTransaction.syncStatus === "pending",
-				message: updatedTransaction.syncStatus === "pending" ? "Transaction updated locally. Pending sync after reconnect." : "Transaction updated and synced."
+				message: updatedTransaction.syncStatus === "pending" ? "Guarded edit queued locally. Pending sync after reconnect." : "Transaction updated and synced."
 			};
 		} catch {
 			set({ isLocalActionPending: false });
 			return { success: false, error: "Unable to edit transaction right now. Please retry." };
 		}
 	},
-	deleteTransaction: async (transactionId) => {
+	deleteTransaction: async (transactionId, options) => {
 		const normalizedTransactionId = transactionId.trim();
 
 		if (!normalizedTransactionId) {
@@ -1386,6 +1461,20 @@ export const usePortfolioStore = create<PortfolioStore>()(
 			await delay(180);
 
 			const currentState = get();
+
+			if (currentState.isOffline && !options?.offlineGuardAcknowledged) {
+				set({ isLocalActionPending: false });
+				return {
+					success: false,
+					error: "Offline guardrail: deleting a transaction is irreversible before sync and requires explicit confirmation.",
+					guardrail: {
+						class: "guarded",
+						requiresConfirmation: true,
+						retryGuidance: "Confirm delete to queue this guarded action offline, or reconnect first."
+					}
+				};
+			}
+
 			const transaction = currentState.transactions.find((item) => item.id === normalizedTransactionId);
 
 			if (!transaction) {
@@ -1415,7 +1504,32 @@ export const usePortfolioStore = create<PortfolioStore>()(
 				realizedGainLossBySymbol: realizedTotals.realizedGainLossBySymbol
 			});
 			const now = new Date();
-			const pendingSyncCount = countPendingSyncItems(nextTransactions, currentState.sellTransactions);
+			const guardedQueueEntry: GuardedOfflineQueueEntry | null = currentState.isOffline
+				? {
+					id: `guarded-${now.getTime()}-${normalizedTransactionId}`,
+					actionType: "transaction.delete",
+					actionClass: "guarded",
+					status: "pending",
+					symbol: transaction.symbol,
+					riskNote: "Deleting a transaction offline removes local history before cloud confirmation.",
+					createdAt: now.toISOString(),
+					auditMetadata: {
+						transactionId: normalizedTransactionId,
+						before: {
+							quantity: transaction.quantity,
+							investedAmount: transaction.investedAmount,
+							acquisitionFees: transaction.acquisitionFees,
+							tradeDate: transaction.tradeDate,
+							unitPrice: transaction.unitPrice
+						},
+						after: null,
+						beforePosition,
+						afterPosition
+					}
+				}
+				: null;
+			const nextGuardedQueue = guardedQueueEntry ? [guardedQueueEntry, ...currentState.guardedOfflineQueue] : currentState.guardedOfflineQueue;
+			const pendingSyncCount = countPendingSyncItems(nextTransactions, currentState.sellTransactions, nextGuardedQueue);
 			const nextDayChange = roundCurrency(portfolioSnapshot.totalValue - currentState.totalValue);
 			const nextDayChangePercent = currentState.totalValue > 0 ? roundCurrency((nextDayChange / currentState.totalValue) * 100) : 0;
 
@@ -1424,6 +1538,7 @@ export const usePortfolioStore = create<PortfolioStore>()(
 				...canonicalPerformance,
 				transactions: nextTransactions,
 				sellTransactions: currentState.sellTransactions,
+				guardedOfflineQueue: nextGuardedQueue,
 				realizedGainLoss: realizedTotals.realizedGainLoss,
 				realizedCostBasis: realizedTotals.realizedCostBasis,
 				realizedGainLossPercent: realizedTotals.realizedGainLossPercent,
@@ -1476,7 +1591,7 @@ export const usePortfolioStore = create<PortfolioStore>()(
 			return {
 				success: true,
 				pendingSync: currentState.isOffline,
-				message: currentState.isOffline ? "Transaction deleted locally. Pending sync after reconnect." : "Transaction deleted and synced."
+				message: currentState.isOffline ? "Guarded delete queued locally. Pending sync after reconnect." : "Transaction deleted and synced."
 			};
 		} catch {
 			set({ isLocalActionPending: false });
@@ -1486,7 +1601,7 @@ export const usePortfolioStore = create<PortfolioStore>()(
 	setLocalActionPending: (isLocalActionPending) => set({ isLocalActionPending }),
 	setOffline: (isOffline) => {
 		const currentState = get();
-		const queuedPendingCount = countPendingSyncItems(currentState.transactions, currentState.sellTransactions);
+		const queuedPendingCount = countPendingSyncItems(currentState.transactions, currentState.sellTransactions, currentState.guardedOfflineQueue);
 
 		if (currentState.isOffline === isOffline && !(isOffline === false && queuedPendingCount > 0)) {
 			return;
@@ -1505,11 +1620,22 @@ export const usePortfolioStore = create<PortfolioStore>()(
 		const now = new Date();
 		const syncedTransactions = currentState.transactions.map((transaction) => markTransactionSynced(transaction));
 		const syncedSellTransactions = currentState.sellTransactions.map((transaction) => markTransactionSynced(transaction));
+		const syncedGuardedQueue = currentState.guardedOfflineQueue.map((entry) => {
+			if (entry.status === "success") {
+				return entry;
+			}
+
+			return {
+				...entry,
+				status: "success" as const
+			};
+		});
 
 		set({
 			isOffline: false,
 			transactions: syncedTransactions,
 			sellTransactions: syncedSellTransactions,
+			guardedOfflineQueue: syncedGuardedQueue,
 			pendingSyncCount: 0,
 			activities: [
 				{
@@ -1549,6 +1675,7 @@ export const usePortfolioStore = create<PortfolioStore>()(
 		combinedGainLossPercent: state.combinedGainLossPercent,
 		unrealizedGainLossBySymbol: state.unrealizedGainLossBySymbol,
 		combinedGainLossBySymbol: state.combinedGainLossBySymbol,
+		guardedOfflineQueue: state.guardedOfflineQueue,
 		selectedAssetClass: state.selectedAssetClass,
 		assetClassSummaries: state.assetClassSummaries,
 		activities: state.activities,
