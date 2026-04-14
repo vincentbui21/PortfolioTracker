@@ -14,12 +14,25 @@ export type PortfolioActivity = {
   timestamp: string;
 };
 
+export type AssetClassKey = "all" | "equities" | "etfs" | "cash";
+
+export type AssetClassSummary = {
+  key: AssetClassKey;
+  label: string;
+  value: number;
+  gainLoss: number;
+  allocation: number;
+};
+
 export const portfolioFixtures = {
   portfolioName: "Personal Portfolio",
   totalValue: 42965.24,
+  overallGainLoss: 7421.62,
+  overallGainLossPercent: 17.28,
   dayChange: 124.44,
   dayChangePercent: 0.29,
   realizedGainLoss: 3512.08,
+  selectedAssetClass: "all" as AssetClassKey,
   holdings: [
     {
       symbol: "VTI",
@@ -54,6 +67,36 @@ export const portfolioFixtures = {
       allocation: 27.1
     }
   ] satisfies PortfolioHolding[],
+  assetClassSummaries: [
+    {
+      key: "all",
+      label: "All assets",
+      value: 42965.24,
+      gainLoss: 7421.62,
+      allocation: 100
+    },
+    {
+      key: "equities",
+      label: "Equities",
+      value: 23360.44,
+      gainLoss: 4182.09,
+      allocation: 54.4
+    },
+    {
+      key: "etfs",
+      label: "ETFs",
+      value: 10840.56,
+      gainLoss: 2211.14,
+      allocation: 25.2
+    },
+    {
+      key: "cash",
+      label: "Cash",
+      value: 12000,
+      gainLoss: 0,
+      allocation: 27.1
+    }
+  ] satisfies AssetClassSummary[],
   activities: [
     {
       id: "1",
