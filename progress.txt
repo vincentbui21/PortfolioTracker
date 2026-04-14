@@ -11,3 +11,5 @@ US-008 | done | 2026-04-14 19:05:22 | Completed successfully
 US-009 | done | 2026-04-14 19:07:35 | Completed successfully
 US-010 | done | 2026-04-14 19:08:19 | Completed successfully
 US-011 | done | 2026-04-14 19:29:33 | Completed successfully
+US-012 | done | 2026-04-14 19:30:01 | Completed successfully
+US-013 | done | 2026-04-14 19:32:34 | Completed successfully

@@ -34,6 +34,12 @@ export default function DashboardScreen() {
   const isExpanded = width >= breakpoints.expanded;
   const selectedAssetClassSummary = assetClassSummaries.find((summary) => summary.key === selectedAssetClass) ?? assetClassSummaries[0];
   const freshnessLabel = lastUpdatedAt ? formatRefreshTime(lastUpdatedAt) : "No refresh completed yet";
+  const refreshStatusMessage = getRefreshStatusMessage({
+    isRefreshing,
+    isDataStale,
+    refreshError,
+    isReducedMotionEnabled
+  });
 
   if (isLoading) {
     return (
@@ -64,11 +70,11 @@ export default function DashboardScreen() {
               <GlassCard style={styles.kpiCard} accessible accessibilityRole="summary" accessibilityLabel={`Overall profit or loss ${overallGainLoss >= 0 ? "gain" : "loss"} ${Math.abs(overallGainLoss).toFixed(2)} dollars, ${overallGainLossPercent.toFixed(2)} percent.`} accessibilityHint="Combined gain or loss across the portfolio.">
                 <Text style={styles.kpiLabel}>Overall P/L</Text>
                 <MoneyText variant="large" tone={overallGainLoss >= 0 ? "gain" : "loss"} style={styles.kpiValue}>
-                  {overallGainLoss >= 0 ? "+" : ""}${overallGainLoss.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                  {formatTrendLabel(overallGainLoss)} {formatCurrencySigned(overallGainLoss)}
                 </MoneyText>
                 <Text style={styles.kpiMeta}>
                   <MoneyText tone={overallGainLoss >= 0 ? "gain" : "loss"} variant="small">
-                    {overallGainLossPercent.toFixed(2)}%
+                    {formatTrendLabel(overallGainLossPercent)} {formatPercentSigned(overallGainLossPercent)}
                   </MoneyText>{" "}
                   lifetime return
                 </Text>
@@ -88,10 +94,17 @@ export default function DashboardScreen() {
               </MoneyText>
               <Text style={styles.heroMeta}>
                 <MoneyText tone={dayChange >= 0 ? "gain" : "loss"} variant="small">
-                  {dayChange >= 0 ? "+" : ""}
-                  {dayChange.toFixed(2)}
+                  {formatTrendLabel(dayChange)} {formatCurrencySigned(dayChange)}
                 </MoneyText>{" "}
-                today • <MoneyText tone="muted" variant="small">{dayChangePercent.toFixed(2)}%</MoneyText>
+                today • <MoneyText tone="muted" variant="small">{formatPercentSigned(dayChangePercent)}</MoneyText>
+              </Text>
+
+              <Text
+                style={styles.transitionStatus}
+                accessibilityRole="status"
+                accessibilityLiveRegion="polite"
+              >
+                {refreshStatusMessage}
               </Text>
 
               <View style={styles.refreshRow}>
@@ -118,7 +131,7 @@ export default function DashboardScreen() {
                   accessibilityHint="Fetches latest prices. If refresh fails, your last cached values stay visible."
                   hitSlop={8}
                 >
-                  {isRefreshing ? <ActivityIndicator size="small" color={colors.primaryActionText} /> : null}
+                  {isRefreshing && !isReducedMotionEnabled ? <ActivityIndicator size="small" color={colors.primaryActionText} /> : null}
                   <Text style={styles.refreshActionText}>{isRefreshing ? "Refreshing..." : "Refresh values"}</Text>
                 </Pressable>
               </View>
@@ -148,6 +161,7 @@ export default function DashboardScreen() {
                     label={summary.label}
                     selected={summary.key === selectedAssetClass}
                     onPress={() => setSelectedAssetClass(summary.key)}
+                    disablePressMotion={isReducedMotionEnabled}
                   />
                 ))}
               </View>
@@ -168,7 +182,7 @@ export default function DashboardScreen() {
                   <View style={styles.assetMetric}>
                     <Text style={styles.assetMetricLabel}>Asset P/L</Text>
                     <MoneyText variant="medium" tone={selectedAssetClassSummary.gainLoss >= 0 ? "gain" : "loss"} style={styles.assetMetricValue}>
-                      {selectedAssetClassSummary.gainLoss >= 0 ? "+" : ""}${selectedAssetClassSummary.gainLoss.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                      {formatTrendLabel(selectedAssetClassSummary.gainLoss)} {formatCurrencySigned(selectedAssetClassSummary.gainLoss)}
                     </MoneyText>
                   </View>
                 </View>
@@ -228,6 +242,60 @@ function formatRefreshTime(value: string) {
   return `Updated ${date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`;
 }
 
+function formatCurrencySigned(value: number) {
+  const absolute = Math.abs(value);
+  const sign = value >= 0 ? "+" : "-";
+
+  return `${sign}$${absolute.toLocaleString(undefined, { minimumFractionDigits: 2 })}`;
+}
+
+function formatPercentSigned(value: number) {
+  const absolute = Math.abs(value);
+  const sign = value >= 0 ? "+" : "-";
+
+  return `${sign}${absolute.toFixed(2)}%`;
+}
+
+function formatTrendLabel(value: number) {
+  if (value > 0) {
+    return "Gain";
+  }
+
+  if (value < 0) {
+    return "Loss";
+  }
+
+  return "Flat";
+}
+
+function getRefreshStatusMessage({
+  isRefreshing,
+  isDataStale,
+  refreshError,
+  isReducedMotionEnabled
+}: {
+  isRefreshing: boolean;
+  isDataStale: boolean;
+  refreshError: string | null;
+  isReducedMotionEnabled: boolean;
+}) {
+  if (isRefreshing) {
+    return isReducedMotionEnabled
+      ? "Refreshing values with reduced motion enabled. Last confirmed values stay visible until completion."
+      : "Refreshing values. Last confirmed values stay visible until completion.";
+  }
+
+  if (refreshError) {
+    return refreshError;
+  }
+
+  if (isDataStale) {
+    return "Showing cached values until the next successful refresh.";
+  }
+
+  return "Values are current and ready for review.";
+}
+
 function SummaryCard({ label, value, numeric = false, accessibilityHint }: { label: string; value: string; numeric?: boolean; accessibilityHint?: string }) {
   return (
     <GlassCard
@@ -249,7 +317,7 @@ function SummaryCard({ label, value, numeric = false, accessibilityHint }: { lab
   );
 }
 
-function AssetTab({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
+function AssetTab({ label, selected, onPress, disablePressMotion = false }: { label: string; selected: boolean; onPress: () => void; disablePressMotion?: boolean }) {
   return (
     <Pressable
       onPress={onPress}
@@ -258,7 +326,7 @@ function AssetTab({ label, selected, onPress }: { label: string; selected: boole
       accessibilityLabel={label}
       accessibilityHint="Changes the asset-class summary shown below the tab strip."
       hitSlop={8}
-      style={({ pressed }) => [styles.assetTab, selected && styles.assetTabSelected, pressed && styles.assetTabPressed]}
+      style={({ pressed }) => [styles.assetTab, selected && styles.assetTabSelected, pressed && !disablePressMotion ? styles.assetTabPressed : undefined]}
     >
       <Text style={[styles.assetTabText, selected && styles.assetTabTextSelected]}>{label}</Text>
     </Pressable>
@@ -319,6 +387,11 @@ const styles = StyleSheet.create({
     marginTop: spacing.sm,
     ...typography.body,
     color: colors.textMuted
+  },
+  transitionStatus: {
+    marginTop: spacing.sm,
+    color: colors.text,
+    ...typography.body
   },
   refreshRow: {
     marginTop: spacing.md,
