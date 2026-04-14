@@ -6,7 +6,7 @@ import { DashboardSkeleton } from "@/src/components/loading-states";
 import { MoneyText } from "@/src/components/money-text";
 import { usePortfolioStore } from "@/src/state/use-portfolio-store";
 import { colors, radius, spacing, touchTargets, typography } from "@/src/theme/design-tokens";
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
+import { ActivityIndicator, Animated, Easing, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
 import Svg, { Circle, Path } from "react-native-svg";
 
 import { breakpoints } from "@/src/theme/design-tokens";
@@ -51,6 +51,12 @@ export default function DashboardScreen() {
   const isExpanded = width >= breakpoints.expanded;
   const selectedAssetClassSummary = assetClassSummaries.find((summary) => summary.key === selectedAssetClass) ?? assetClassSummaries[0];
   const allocationSegments = useMemo(() => createAllocationSegments(assetClassSummaries, selectedAssetClass), [assetClassSummaries, selectedAssetClass]);
+  const totalValueMotion = useSettleMotion(totalValue, isReducedMotionEnabled);
+  const unrealizedMotion = useSettleMotion(unrealizedGainLoss, isReducedMotionEnabled);
+  const realizedMotion = useSettleMotion(realizedGainLoss, isReducedMotionEnabled);
+  const combinedMotion = useSettleMotion(combinedGainLoss, isReducedMotionEnabled);
+  const assetContextMotion = useSettleMotion(selectedAssetClass, isReducedMotionEnabled);
+  const chartRevealMotion = useSettleMotion(`${selectedAssetClass}-${allocationSegments.length}`, isReducedMotionEnabled);
   const freshnessLabel = lastUpdatedAt ? formatRefreshTime(lastUpdatedAt) : "No refresh completed yet";
   const refreshStatusMessage = getRefreshStatusMessage({
     isRefreshing,
@@ -233,53 +239,63 @@ export default function DashboardScreen() {
         <View style={[styles.primaryColumn, isExpanded && styles.primaryColumnExpanded]}>
           <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
             <View style={[styles.kpiRow, isTablet && styles.kpiRowTablet]}>
-              <GlassCard style={styles.kpiCard} accessible accessibilityRole="summary" accessibilityLabel={`Total portfolio value ${totalValue.toFixed(2)} dollars.`} accessibilityHint="Current combined market value across all holdings.">
-                <Text style={styles.kpiLabel}>Total value</Text>
-                <MoneyText variant="large" style={styles.kpiValue}>
-                  ${totalValue.toLocaleString(undefined, { minimumFractionDigits: 2 })}
-                </MoneyText>
-                <Text style={styles.kpiMeta}>Across {holdingsCount} holdings</Text>
-              </GlassCard>
+              <Animated.View style={[styles.kpiAnimatedWrap, getSettleMotionStyle(totalValueMotion)]}>
+                <GlassCard style={styles.kpiCard} accessible accessibilityRole="summary" accessibilityLabel={`Total portfolio value ${totalValue.toFixed(2)} dollars.`} accessibilityHint="Current combined market value across all holdings.">
+                  <Text style={styles.kpiLabel}>Total value</Text>
+                  <MoneyText variant="large" style={styles.kpiValue}>
+                    ${totalValue.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                  </MoneyText>
+                  <Text style={styles.kpiMeta}>Across {holdingsCount} holdings</Text>
+                </GlassCard>
+              </Animated.View>
 
-              <GlassCard style={styles.kpiCard} accessible accessibilityRole="summary" accessibilityLabel={`Unrealized profit or loss ${unrealizedGainLoss >= 0 ? "gain" : "loss"} ${Math.abs(unrealizedGainLoss).toFixed(2)} dollars, ${unrealizedGainLossPercent.toFixed(2)} percent.`} accessibilityHint="Open-position profit or loss across currently held assets.">
-                <Text style={styles.kpiLabel}>Unrealized P/L</Text>
-                <MoneyText variant="large" tone={unrealizedGainLoss >= 0 ? "gain" : "loss"} style={styles.kpiValue}>
-                  {formatTrendLabel(unrealizedGainLoss)} {formatCurrencySigned(unrealizedGainLoss)}
-                </MoneyText>
-                <Text style={styles.kpiMeta}>
-                  <MoneyText tone={unrealizedGainLoss >= 0 ? "gain" : "loss"} variant="small">
-                    {formatTrendLabel(unrealizedGainLossPercent)} {formatPercentSigned(unrealizedGainLossPercent)}
-                  </MoneyText>{" "}
-                  open-position return
-                </Text>
-              </GlassCard>
+              <Animated.View style={[styles.kpiAnimatedWrap, getSettleMotionStyle(unrealizedMotion)]}>
+                <GlassCard style={styles.kpiCard} accessible accessibilityRole="summary" accessibilityLabel={`Unrealized profit or loss ${unrealizedGainLoss >= 0 ? "gain" : "loss"} ${Math.abs(unrealizedGainLoss).toFixed(2)} dollars, ${unrealizedGainLossPercent.toFixed(2)} percent.`} accessibilityHint="Open-position profit or loss across currently held assets.">
+                  <Text style={styles.kpiLabel}>Unrealized P/L</Text>
+                  <MoneyText variant="large" tone={unrealizedGainLoss >= 0 ? "gain" : "loss"} style={styles.kpiValue}>
+                    {formatTrendLabel(unrealizedGainLoss)} {formatCurrencySigned(unrealizedGainLoss)}
+                  </MoneyText>
+                  <Text style={styles.kpiMeta}>
+                    <MoneyText tone={unrealizedGainLoss >= 0 ? "gain" : "loss"} variant="small">
+                      {formatTrendLabel(unrealizedGainLossPercent)} {formatPercentSigned(unrealizedGainLossPercent)}
+                    </MoneyText>{" "}
+                    open-position return
+                  </Text>
+                </GlassCard>
+              </Animated.View>
 
-              <GlassCard style={styles.kpiCard} accessible accessibilityRole="summary" accessibilityLabel={`Realized profit or loss ${realizedGainLoss >= 0 ? "gain" : "loss"} ${Math.abs(realizedGainLoss).toFixed(2)} dollars, ${realizedGainLossPercent.toFixed(2)} percent.`} accessibilityHint="Realized gain or loss from completed sell transactions.">
-                <Text style={styles.kpiLabel}>Realized P/L</Text>
-                <MoneyText variant="large" tone={realizedGainLoss >= 0 ? "gain" : "loss"} style={styles.kpiValue}>
-                  {formatTrendLabel(realizedGainLoss)} {formatCurrencySigned(realizedGainLoss)}
-                </MoneyText>
-                <Text style={styles.kpiMeta}>
-                  <MoneyText tone={realizedGainLoss >= 0 ? "gain" : "loss"} variant="small">
-                    {formatTrendLabel(realizedGainLossPercent)} {formatPercentSigned(realizedGainLossPercent)}
-                  </MoneyText>{" "}
-                  realized return
-                </Text>
-              </GlassCard>
+              <Animated.View style={[styles.kpiAnimatedWrap, getSettleMotionStyle(realizedMotion)]}>
+                <GlassCard style={styles.kpiCard} accessible accessibilityRole="summary" accessibilityLabel={`Realized profit or loss ${realizedGainLoss >= 0 ? "gain" : "loss"} ${Math.abs(realizedGainLoss).toFixed(2)} dollars, ${realizedGainLossPercent.toFixed(2)} percent.`} accessibilityHint="Realized gain or loss from completed sell transactions.">
+                  <Text style={styles.kpiLabel}>Realized P/L</Text>
+                  <MoneyText variant="large" tone={realizedGainLoss >= 0 ? "gain" : "loss"} style={styles.kpiValue}>
+                    {formatTrendLabel(realizedGainLoss)} {formatCurrencySigned(realizedGainLoss)}
+                  </MoneyText>
+                  <Text style={styles.kpiMeta}>
+                    <MoneyText tone={realizedGainLoss >= 0 ? "gain" : "loss"} variant="small">
+                      {formatTrendLabel(realizedGainLossPercent)} {formatPercentSigned(realizedGainLossPercent)}
+                    </MoneyText>{" "}
+                    realized return
+                  </Text>
+                </GlassCard>
+              </Animated.View>
 
-              <GlassCard style={styles.kpiCard} accessible accessibilityRole="summary" accessibilityLabel={`Combined profit or loss ${combinedGainLoss >= 0 ? "gain" : "loss"} ${Math.abs(combinedGainLoss).toFixed(2)} dollars, ${combinedGainLossPercent.toFixed(2)} percent.`} accessibilityHint="Combined realized and unrealized portfolio performance.">
-                <Text style={styles.kpiLabel}>Combined P/L</Text>
-                <MoneyText variant="large" tone={combinedGainLoss >= 0 ? "gain" : "loss"} style={styles.kpiValue}>
-                  {formatTrendLabel(combinedGainLoss)} {formatCurrencySigned(combinedGainLoss)}
-                </MoneyText>
-                <Text style={styles.kpiMeta}>
-                  <MoneyText tone={combinedGainLoss >= 0 ? "gain" : "loss"} variant="small">
-                    {formatTrendLabel(combinedGainLossPercent)} {formatPercentSigned(combinedGainLossPercent)}
-                  </MoneyText>{" "}
-                  total performance
-                </Text>
-              </GlassCard>
+              <Animated.View style={[styles.kpiAnimatedWrap, getSettleMotionStyle(combinedMotion)]}>
+                <GlassCard style={styles.kpiCard} accessible accessibilityRole="summary" accessibilityLabel={`Combined profit or loss ${combinedGainLoss >= 0 ? "gain" : "loss"} ${Math.abs(combinedGainLoss).toFixed(2)} dollars, ${combinedGainLossPercent.toFixed(2)} percent.`} accessibilityHint="Combined realized and unrealized portfolio performance.">
+                  <Text style={styles.kpiLabel}>Combined P/L</Text>
+                  <MoneyText variant="large" tone={combinedGainLoss >= 0 ? "gain" : "loss"} style={styles.kpiValue}>
+                    {formatTrendLabel(combinedGainLoss)} {formatCurrencySigned(combinedGainLoss)}
+                  </MoneyText>
+                  <Text style={styles.kpiMeta}>
+                    <MoneyText tone={combinedGainLoss >= 0 ? "gain" : "loss"} variant="small">
+                      {formatTrendLabel(combinedGainLossPercent)} {formatPercentSigned(combinedGainLossPercent)}
+                    </MoneyText>{" "}
+                    total performance
+                  </Text>
+                </GlassCard>
+              </Animated.View>
             </View>
+
+            {isReducedMotionEnabled ? <Text style={styles.motionFallbackNote}>Reduced-motion mode: KPI changes update instantly with full numeric labels.</Text> : null}
 
             <GlassCard
               style={styles.heroCard}
@@ -376,27 +392,31 @@ export default function DashboardScreen() {
                 ))}
               </View>
 
-              <View style={styles.assetSelectedBlock} accessible accessibilityRole="summary" accessibilityLabel={`${selectedAssetClassSummary.label} value ${selectedAssetClassSummary.value.toFixed(2)} dollars. Profit or loss ${selectedAssetClassSummary.gainLoss >= 0 ? "gain" : "loss"} ${Math.abs(selectedAssetClassSummary.gainLoss).toFixed(2)} dollars.`} accessibilityHint="Selected asset-class summary for value and P/L context.">
-                <View>
-                  <Text style={styles.assetSelectedLabel}>{selectedAssetClassSummary.label}</Text>
-                  <Text style={styles.assetSelectedHint}>Allocation context {selectedAssetClassSummary.allocation.toFixed(1)}%</Text>
-                </View>
+              <Animated.View style={getContextTransitionStyle(assetContextMotion)}>
+                <View style={styles.assetSelectedBlock} accessible accessibilityRole="summary" accessibilityLabel={`${selectedAssetClassSummary.label} value ${selectedAssetClassSummary.value.toFixed(2)} dollars. Profit or loss ${selectedAssetClassSummary.gainLoss >= 0 ? "gain" : "loss"} ${Math.abs(selectedAssetClassSummary.gainLoss).toFixed(2)} dollars.`} accessibilityHint="Selected asset-class summary for value and P/L context.">
+                  <View>
+                    <Text style={styles.assetSelectedLabel}>{selectedAssetClassSummary.label}</Text>
+                    <Text style={styles.assetSelectedHint}>Allocation context {selectedAssetClassSummary.allocation.toFixed(1)}%</Text>
+                  </View>
 
-                <View style={styles.assetSelectedMetrics}>
-                  <View style={styles.assetMetric}>
-                    <Text style={styles.assetMetricLabel}>Asset value</Text>
-                    <MoneyText variant="medium" style={styles.assetMetricValue}>
-                      ${selectedAssetClassSummary.value.toLocaleString(undefined, { minimumFractionDigits: 2 })}
-                    </MoneyText>
-                  </View>
-                  <View style={styles.assetMetric}>
-                    <Text style={styles.assetMetricLabel}>Asset P/L</Text>
-                    <MoneyText variant="medium" tone={selectedAssetClassSummary.gainLoss >= 0 ? "gain" : "loss"} style={styles.assetMetricValue}>
-                      {formatTrendLabel(selectedAssetClassSummary.gainLoss)} {formatCurrencySigned(selectedAssetClassSummary.gainLoss)}
-                    </MoneyText>
+                  <View style={styles.assetSelectedMetrics}>
+                    <View style={styles.assetMetric}>
+                      <Text style={styles.assetMetricLabel}>Asset value</Text>
+                      <MoneyText variant="medium" style={styles.assetMetricValue}>
+                        ${selectedAssetClassSummary.value.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                      </MoneyText>
+                    </View>
+                    <View style={styles.assetMetric}>
+                      <Text style={styles.assetMetricLabel}>Asset P/L</Text>
+                      <MoneyText variant="medium" tone={selectedAssetClassSummary.gainLoss >= 0 ? "gain" : "loss"} style={styles.assetMetricValue}>
+                        {formatTrendLabel(selectedAssetClassSummary.gainLoss)} {formatCurrencySigned(selectedAssetClassSummary.gainLoss)}
+                      </MoneyText>
+                    </View>
                   </View>
                 </View>
-              </View>
+              </Animated.View>
+
+              {isReducedMotionEnabled ? <Text style={styles.motionFallbackNote}>Reduced-motion mode: asset-tab context switches use instant updates and explicit labels.</Text> : null}
             </GlassCard>
 
             <View style={[styles.summaryRow, isTablet && styles.summaryRowTablet]}>
@@ -424,13 +444,14 @@ export default function DashboardScreen() {
               </GlassCard>
             ) : null}
 
-            <GlassCard
-              accessible
-              accessibilityRole="summary"
-              accessibilityLabel={`Allocation pie chart. Selected class ${selectedAssetClassSummary.label} at ${selectedAssetClassSummary.allocation.toFixed(1)} percent.`}
-              accessibilityHint="Tap a pie segment or legend row to highlight an asset class with text and shape cues."
-            >
-              <Text style={styles.chartTitle}>Allocation pie and legend</Text>
+            <Animated.View style={getChartRevealStyle(chartRevealMotion)}>
+              <GlassCard
+                accessible
+                accessibilityRole="summary"
+                accessibilityLabel={`Allocation pie chart. Selected class ${selectedAssetClassSummary.label} at ${selectedAssetClassSummary.allocation.toFixed(1)} percent.`}
+                accessibilityHint="Tap a pie segment or legend row to highlight an asset class with text and shape cues."
+              >
+                <Text style={styles.chartTitle}>Allocation pie and legend</Text>
 
               <View style={styles.pieLayout}>
                 <View style={styles.pieWrap}>
@@ -485,10 +506,12 @@ export default function DashboardScreen() {
                 </View>
               </View>
 
-              <Text style={styles.chartFeedback} accessibilityRole="status" accessibilityLiveRegion="polite">
-                Highlighted class: {selectedAssetClassSummary.label}. Cue: outlined segment, selected badge text, and row emphasis.
-              </Text>
-            </GlassCard>
+                <Text style={styles.chartFeedback} accessibilityRole="status" accessibilityLiveRegion="polite">
+                  Highlighted class: {selectedAssetClassSummary.label}. Cue: outlined segment, selected badge text, and row emphasis.
+                </Text>
+                {isReducedMotionEnabled ? <Text style={styles.motionFallbackNote}>Reduced-motion mode: chart reveal and class highlight transitions are instant.</Text> : null}
+              </GlassCard>
+            </Animated.View>
 
             <GlassCard style={styles.transactionCard} accessible accessibilityRole="summary" accessibilityLabel="Buy transaction form" accessibilityHint="Enter quantity, invested amount, date, and fees to save a buy transaction.">
               <View style={styles.transactionHeaderRow}>
@@ -1021,6 +1044,48 @@ function formatCurrencyValue(value: number) {
   return `$${value.toLocaleString(undefined, { minimumFractionDigits: 2 })}`;
 }
 
+function useSettleMotion(trigger: number | string, isReducedMotionEnabled: boolean) {
+  const progress = useMemo(() => new Animated.Value(1), []);
+
+  useEffect(() => {
+    if (isReducedMotionEnabled) {
+      progress.setValue(1);
+      return;
+    }
+
+    progress.setValue(0);
+    Animated.timing(progress, {
+      toValue: 1,
+      duration: 260,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true
+    }).start();
+  }, [trigger, isReducedMotionEnabled, progress]);
+
+  return progress;
+}
+
+function getSettleMotionStyle(progress: Animated.Value) {
+  return {
+    opacity: progress.interpolate({ inputRange: [0, 1], outputRange: [0.9, 1] }),
+    transform: [{ scale: progress.interpolate({ inputRange: [0, 1], outputRange: [1.03, 1] }) }]
+  };
+}
+
+function getContextTransitionStyle(progress: Animated.Value) {
+  return {
+    opacity: progress.interpolate({ inputRange: [0, 1], outputRange: [0.88, 1] }),
+    transform: [{ translateX: progress.interpolate({ inputRange: [0, 1], outputRange: [8, 0] }) }]
+  };
+}
+
+function getChartRevealStyle(progress: Animated.Value) {
+  return {
+    opacity: progress.interpolate({ inputRange: [0, 1], outputRange: [0.86, 1] }),
+    transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [10, 0] }) }]
+  };
+}
+
 type AllocationSegment = {
   key: "equities" | "etfs" | "cash";
   label: string;
@@ -1103,9 +1168,11 @@ const styles = StyleSheet.create({
     flexDirection: "row"
   },
   kpiCard: {
-    flex: 1,
     padding: spacing.lg,
     borderRadius: radius.lg
+  },
+  kpiAnimatedWrap: {
+    flex: 1
   },
   kpiLabel: {
     color: colors.textMuted,
@@ -1577,6 +1644,10 @@ const styles = StyleSheet.create({
   },
   formFeedback: {
     marginTop: spacing.xs,
+    color: colors.textMuted,
+    ...typography.body
+  },
+  motionFallbackNote: {
     color: colors.textMuted,
     ...typography.body
   },
