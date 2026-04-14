@@ -2,7 +2,15 @@ import { create } from "zustand";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { createJSONStorage, persist } from "zustand/middleware";
 
-import { portfolioFixtures, type BuyTransaction, type SellTransaction, type TransactionAuditRecord } from "@/src/data/portfolio-fixtures";
+import {
+	portfolioFixtures,
+	type BuyTransaction,
+	type SellTransaction,
+	type TransactionAuditDelta,
+	type TransactionAuditOperation,
+	type TransactionAuditRecord,
+	type TransactionPositionSnapshot
+} from "@/src/data/portfolio-fixtures";
 
 const REFRESH_FAILURE_RATE = 0.3;
 const REFRESH_MIN_DELAY_MS = 900;
@@ -61,6 +69,13 @@ type SyncableTransaction = {
 	syncStatus?: "synced" | "pending";
 };
 
+type TransactionRecordValues = {
+	quantity: number;
+	investedAmount: number;
+	acquisitionFees: number;
+	tradeDate: string;
+	unitPrice: number;
+
 function roundCurrency(value: number) {
 	return Number(value.toFixed(2));
 }
@@ -111,6 +126,111 @@ function normalizeTransactionValues({
 	};
 }
 
+function getAuditOperationLabel(operation: TransactionAuditOperation) {
+	return operation.toUpperCase();
+}
+
+function createPositionSnapshot(
+	holding: typeof portfolioFixtures.holdings[number] | undefined,
+	totalValue: number
+): TransactionPositionSnapshot | null {
+	if (!holding) {
+		return null;
+	}
+
+	const marketValue = roundCurrency(holding.shares * holding.price);
+
+	return {
+		shares: roundQuantity(holding.shares),
+		costBasis: roundCurrency(holding.costBasis),
+		price: roundCurrency(holding.price),
+		marketValue,
+		allocation: totalValue > 0 ? roundCurrency((marketValue / totalValue) * 100) : 0
+	};
+}
+
+function createEmptyPositionSnapshot(price = 0): TransactionPositionSnapshot {
+	return {
+		shares: 0,
+		costBasis: 0,
+		price: roundCurrency(price),
+		marketValue: 0,
+		allocation: 0
+	};
+}
+
+function createAuditDelta({
+	portfolioValue,
+	beforePosition,
+	afterPosition,
+	investedAmount = 0,
+	acquisitionFees = 0,
+	proceeds = 0,
+	realizedGainLoss = 0
+}: {
+	portfolioValue: number;
+	beforePosition: TransactionPositionSnapshot | null;
+	afterPosition: TransactionPositionSnapshot | null;
+	investedAmount?: number;
+	acquisitionFees?: number;
+	proceeds?: number;
+	realizedGainLoss?: number;
+}): TransactionAuditDelta {
+	return {
+		shares: roundQuantity((afterPosition?.shares ?? 0) - (beforePosition?.shares ?? 0)),
+		investedAmount: roundCurrency(investedAmount),
+		acquisitionFees: roundCurrency(acquisitionFees),
+		proceeds: roundCurrency(proceeds),
+		costBasis: roundCurrency((afterPosition?.costBasis ?? 0) - (beforePosition?.costBasis ?? 0)),
+		marketValue: roundCurrency((afterPosition?.marketValue ?? 0) - (beforePosition?.marketValue ?? 0)),
+		portfolioValue: roundCurrency(portfolioValue),
+		realizedGainLoss: roundCurrency(realizedGainLoss)
+	};
+}
+
+function createAuditRecord({
+	id,
+	operation,
+	transactionId,
+	symbol,
+	summary,
+	changedFields,
+	before,
+	after,
+	beforePosition,
+	afterPosition,
+	deltas,
+	timestamp
+}: {
+	id: string;
+	operation: TransactionAuditOperation;
+	transactionId: string;
+	symbol: string;
+	summary: string;
+	changedFields: Array<"quantity" | "investedAmount" | "acquisitionFees" | "tradeDate" | "unitPrice">;
+	before: TransactionRecordValues | null;
+	after: TransactionRecordValues | null;
+	beforePosition: TransactionPositionSnapshot | null;
+	afterPosition: TransactionPositionSnapshot | null;
+	deltas: TransactionAuditDelta;
+	timestamp: string;
+}): TransactionAuditRecord {
+	return {
+		id,
+		operation,
+		action: operation,
+		transactionId,
+		symbol,
+		summary,
+		changedFields,
+		before,
+		after,
+		beforePosition,
+		afterPosition,
+		deltas,
+		timestamp
+	};
+}
 function normalizeSellTransactionValues({
 	quantity,
 	proceeds,
@@ -657,10 +777,15 @@ export const usePortfolioStore = create<PortfolioStore>()(
 
 			const currentState = get();
 			const isPendingSync = currentState.isOffline;
+			const transactionId = `tx-${Date.now()}`;
+			const beforePosition = createPositionSnapshot(
+				currentState.holdings.find((holding) => holding.symbol === symbol),
+				currentState.totalValue
+			) ?? createEmptyPositionSnapshot(normalized.unitPrice);
 			const nextTransactions = [
 				...currentState.transactions,
 				{
-					id: `tx-${Date.now()}`,
+					id: transactionId,
 					symbol,
 					quantity: normalized.quantity,
 					investedAmount: normalized.investedAmount,
@@ -676,6 +801,10 @@ export const usePortfolioStore = create<PortfolioStore>()(
 				transactions: nextTransactions,
 				sellTransactions: currentState.sellTransactions
 			});
+			const afterPosition = createPositionSnapshot(
+				portfolioSnapshot.holdings.find((holding) => holding.symbol === symbol),
+				portfolioSnapshot.totalValue
+			);
 			const realizedTotals = deriveRealizedTotalsFromSellTransactions(currentState.sellTransactions);
 			const now = new Date();
 			const pendingSyncCount = countPendingSyncItems(nextTransactions, currentState.sellTransactions);
@@ -704,6 +833,35 @@ export const usePortfolioStore = create<PortfolioStore>()(
 				dayChange: nextDayChange,
 				dayChangePercent: nextDayChangePercent,
 				pendingSyncCount,
+				auditRecords: [
+					createAuditRecord({
+						id: `audit-${now.getTime()}-${transactionId}`,
+						operation: "buy",
+						transactionId,
+						symbol,
+						summary: `Buy recorded for ${symbol}`,
+						changedFields: ["quantity", "investedAmount", "acquisitionFees", "tradeDate", "unitPrice"],
+						before: null,
+						after: {
+							quantity: normalized.quantity,
+							investedAmount: normalized.investedAmount,
+							acquisitionFees: normalized.acquisitionFees,
+							tradeDate: normalized.tradeDate,
+							unitPrice: normalized.unitPrice
+						},
+						beforePosition,
+						afterPosition,
+						deltas: createAuditDelta({
+							portfolioValue: nextDayChange,
+							beforePosition,
+							afterPosition,
+							investedAmount: normalized.investedAmount,
+							acquisitionFees: normalized.acquisitionFees
+						}),
+						timestamp: now.toISOString()
+					}),
+					...currentState.auditRecords
+				],
 				isLocalActionPending: false,
 				isDataStale: false,
 				refreshError: null,
@@ -750,6 +908,7 @@ export const usePortfolioStore = create<PortfolioStore>()(
 			const stateBeforeSell = get();
 			const isPendingSync = stateBeforeSell.isOffline;
 			const sellingHolding = stateBeforeSell.holdings.find((item) => item.symbol === symbol);
+			const beforePosition = createPositionSnapshot(sellingHolding, stateBeforeSell.totalValue);
 
 			if (!sellingHolding) {
 				set({ isLocalActionPending: false });
@@ -759,8 +918,9 @@ export const usePortfolioStore = create<PortfolioStore>()(
 			const averageCostPerShare = sellingHolding.shares > 0 ? sellingHolding.costBasis / sellingHolding.shares : 0;
 			const costBasisDisposed = roundCurrency(averageCostPerShare * normalized.quantity);
 			const realizedGainLoss = roundCurrency(normalized.proceeds - costBasisDisposed);
+			const transactionId = `sell-${Date.now()}`;
 			const sellTransaction: SellTransactionRecord = {
-				id: `sell-${Date.now()}`,
+				id: transactionId,
 				symbol,
 				quantity: normalized.quantity,
 				proceeds: normalized.proceeds,
@@ -777,6 +937,10 @@ export const usePortfolioStore = create<PortfolioStore>()(
 				transactions: stateBeforeSell.transactions,
 				sellTransactions: nextSellTransactions
 			});
+			const afterPosition = createPositionSnapshot(
+				portfolioSnapshot.holdings.find((item) => item.symbol === symbol),
+				portfolioSnapshot.totalValue
+			) ?? createEmptyPositionSnapshot(normalized.unitPrice);
 			const realizedTotals = deriveRealizedTotalsFromSellTransactions(nextSellTransactions);
 			const now = new Date();
 			const pendingSyncCount = countPendingSyncItems(stateBeforeSell.transactions, nextSellTransactions);
@@ -804,6 +968,35 @@ export const usePortfolioStore = create<PortfolioStore>()(
 				dayChange: nextDayChange,
 				dayChangePercent: nextDayChangePercent,
 				pendingSyncCount,
+				auditRecords: [
+					createAuditRecord({
+						id: `audit-${now.getTime()}-${transactionId}`,
+						operation: "sell",
+						transactionId,
+						symbol,
+						summary: `Sell recorded for ${symbol}`,
+						changedFields: ["quantity", "investedAmount", "acquisitionFees", "tradeDate", "unitPrice"],
+						before: null,
+						after: {
+							quantity: normalized.quantity,
+							investedAmount: normalized.proceeds,
+							acquisitionFees: 0,
+							tradeDate: normalized.tradeDate,
+							unitPrice: normalized.unitPrice
+						},
+						beforePosition,
+						afterPosition,
+						deltas: createAuditDelta({
+							portfolioValue: nextDayChange,
+							beforePosition,
+							afterPosition,
+							proceeds: normalized.proceeds,
+							realizedGainLoss
+						}),
+						timestamp: now.toISOString()
+					}),
+					...stateBeforeSell.auditRecords
+				],
 				isLocalActionPending: false,
 				isDataStale: false,
 				refreshError: null,
@@ -860,6 +1053,11 @@ export const usePortfolioStore = create<PortfolioStore>()(
 				return { success: false, error: validationError };
 			}
 
+			const beforePosition = createPositionSnapshot(
+				currentState.holdings.find((holding) => holding.symbol === existingTransaction.symbol),
+				currentState.totalValue
+			);
+
 			const updatedTransaction = {
 				...existingTransaction,
 				quantity: normalized.quantity,
@@ -877,6 +1075,10 @@ export const usePortfolioStore = create<PortfolioStore>()(
 				transactions: nextTransactions,
 				sellTransactions: currentState.sellTransactions
 			});
+			const afterPosition = createPositionSnapshot(
+				portfolioSnapshot.holdings.find((holding) => holding.symbol === updatedTransaction.symbol),
+				portfolioSnapshot.totalValue
+			) ?? createEmptyPositionSnapshot(updatedTransaction.unitPrice);
 			const realizedTotals = deriveRealizedTotalsFromSellTransactions(currentState.sellTransactions);
 			const changedFields = getChangedFields(existingTransaction, updatedTransaction);
 
@@ -897,31 +1099,6 @@ export const usePortfolioStore = create<PortfolioStore>()(
 				realizedGainLoss: realizedTotals.realizedGainLoss,
 				realizedGainLossPercent: realizedTotals.realizedGainLossPercent,
 				realizedGainLossBySymbol: realizedTotals.realizedGainLossBySymbol,
-				auditRecords: [
-					{
-						id: `audit-${now.getTime()}-${transactionId}`,
-						action: "edit",
-						transactionId,
-						symbol: updatedTransaction.symbol,
-						changedFields,
-						before: {
-							quantity: existingTransaction.quantity,
-							investedAmount: existingTransaction.investedAmount,
-							acquisitionFees: existingTransaction.acquisitionFees,
-							tradeDate: existingTransaction.tradeDate,
-							unitPrice: existingTransaction.unitPrice
-						},
-						after: {
-							quantity: updatedTransaction.quantity,
-							investedAmount: updatedTransaction.investedAmount,
-							acquisitionFees: updatedTransaction.acquisitionFees,
-							tradeDate: updatedTransaction.tradeDate,
-							unitPrice: updatedTransaction.unitPrice
-						},
-						timestamp: now.toISOString()
-					},
-					...currentState.auditRecords
-				],
 				activities: [
 					{
 						id: `activity-${now.getTime()}-${transactionId}`,
@@ -939,7 +1116,42 @@ export const usePortfolioStore = create<PortfolioStore>()(
 				isLocalActionPending: false,
 				lastUpdatedAt: now.toISOString(),
 				isDataStale: false,
-				refreshError: null
+				refreshError: null,
+				auditRecords: [
+					createAuditRecord({
+						id: `audit-${now.getTime()}-${transactionId}`,
+						operation: "edit",
+						transactionId,
+						symbol: updatedTransaction.symbol,
+						summary: `Transaction edited for ${updatedTransaction.symbol}`,
+						changedFields,
+						before: {
+							quantity: existingTransaction.quantity,
+							investedAmount: existingTransaction.investedAmount,
+							acquisitionFees: existingTransaction.acquisitionFees,
+							tradeDate: existingTransaction.tradeDate,
+							unitPrice: existingTransaction.unitPrice
+						},
+						after: {
+							quantity: updatedTransaction.quantity,
+							investedAmount: updatedTransaction.investedAmount,
+							acquisitionFees: updatedTransaction.acquisitionFees,
+							tradeDate: updatedTransaction.tradeDate,
+							unitPrice: updatedTransaction.unitPrice
+						},
+						beforePosition,
+						afterPosition,
+						deltas: createAuditDelta({
+							portfolioValue: nextDayChange,
+							beforePosition,
+							afterPosition,
+							investedAmount: updatedTransaction.investedAmount - existingTransaction.investedAmount,
+							acquisitionFees: updatedTransaction.acquisitionFees - existingTransaction.acquisitionFees
+						}),
+						timestamp: now.toISOString()
+					}),
+					...currentState.auditRecords
+				]
 			});
 
 			return {
@@ -972,17 +1184,20 @@ export const usePortfolioStore = create<PortfolioStore>()(
 				return { success: false, error: "Transaction no longer exists." };
 			}
 
-			const nextHoldings = applyTransactionLotToHoldings({
-				holdings: currentState.holdings,
-				transaction,
-				direction: -1
-			});
 			const nextTransactions = currentState.transactions.filter((item) => item.id !== normalizedTransactionId);
 			const portfolioSnapshot = recomputeFromTransactions({
 				startingHoldings: portfolioFixtures.holdings,
 				transactions: nextTransactions,
 				sellTransactions: currentState.sellTransactions
 			});
+			const beforePosition = createPositionSnapshot(
+				transaction ? currentState.holdings.find((holding) => holding.symbol === transaction.symbol) : undefined,
+				currentState.totalValue
+			);
+			const afterPosition = createPositionSnapshot(
+				portfolioSnapshot.holdings.find((holding) => holding.symbol === transaction.symbol),
+				portfolioSnapshot.totalValue
+			) ?? createEmptyPositionSnapshot(transaction.unitPrice);
 			const realizedTotals = deriveRealizedTotalsFromSellTransactions(currentState.sellTransactions);
 			const now = new Date();
 			const pendingSyncCount = countPendingSyncItems(nextTransactions, currentState.sellTransactions);
@@ -996,25 +1211,6 @@ export const usePortfolioStore = create<PortfolioStore>()(
 				realizedGainLoss: realizedTotals.realizedGainLoss,
 				realizedGainLossPercent: realizedTotals.realizedGainLossPercent,
 				realizedGainLossBySymbol: realizedTotals.realizedGainLossBySymbol,
-				auditRecords: [
-					{
-						id: `audit-${now.getTime()}-${normalizedTransactionId}`,
-						action: "delete",
-						transactionId: normalizedTransactionId,
-						symbol: transaction.symbol,
-						changedFields: ["quantity", "investedAmount", "acquisitionFees", "tradeDate", "unitPrice"],
-						before: {
-							quantity: transaction.quantity,
-							investedAmount: transaction.investedAmount,
-							acquisitionFees: transaction.acquisitionFees,
-							tradeDate: transaction.tradeDate,
-							unitPrice: transaction.unitPrice
-						},
-						after: null,
-						timestamp: now.toISOString()
-					},
-					...currentState.auditRecords
-				],
 				activities: [
 					{
 						id: `activity-${now.getTime()}-${normalizedTransactionId}`,
@@ -1030,7 +1226,34 @@ export const usePortfolioStore = create<PortfolioStore>()(
 				isLocalActionPending: false,
 				lastUpdatedAt: now.toISOString(),
 				isDataStale: false,
-				refreshError: null
+				refreshError: null,
+				auditRecords: [
+					createAuditRecord({
+						id: `audit-${now.getTime()}-${normalizedTransactionId}`,
+						operation: "delete",
+						transactionId: normalizedTransactionId,
+						symbol: transaction.symbol,
+						summary: `Transaction deleted for ${transaction.symbol}`,
+						changedFields: ["quantity", "investedAmount", "acquisitionFees", "tradeDate", "unitPrice"],
+						before: {
+							quantity: transaction.quantity,
+							investedAmount: transaction.investedAmount,
+							acquisitionFees: transaction.acquisitionFees,
+							tradeDate: transaction.tradeDate,
+							unitPrice: transaction.unitPrice
+						},
+						after: null,
+						beforePosition,
+						afterPosition,
+						deltas: createAuditDelta({
+							portfolioValue: nextDayChange,
+							beforePosition,
+							afterPosition
+						}),
+						timestamp: now.toISOString()
+					}),
+					...currentState.auditRecords
+				]
 			});
 
 			return {

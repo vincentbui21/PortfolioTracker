@@ -491,14 +491,32 @@ export default function DashboardScreen() {
 
               {auditRecords.length > 0 ? (
                 <View style={styles.auditSection}>
-                  <Text style={styles.auditTitle}>Audit trail</Text>
-                  {auditRecords.slice(0, 3).map((record) => (
+                  <Text style={styles.auditTitle}>Audit timeline</Text>
+                  <Text style={styles.auditIntro}>Valuation-relevant changes are listed newest first. Sell events include pre and post position snapshots.</Text>
+                  {auditRecords.slice(0, 5).map((record) => (
                     <View key={record.id} style={styles.auditRow}>
-                      <Text style={styles.auditRowTitle}>{record.action.toUpperCase()} • {record.symbol} • {formatAuditTime(record.timestamp)}</Text>
-                      <Text style={styles.auditRowDetail}>
-                        Fields: {record.changedFields.join(", ")} • before qty {record.before.quantity.toFixed(4)}
-                        {record.after ? ` • after qty ${record.after.quantity.toFixed(4)}` : " • after removed"}
-                      </Text>
+                      <View style={styles.auditHeaderRow}>
+                        <View style={styles.auditOperationBadge}>
+                          <Text style={styles.auditOperationBadgeText}>{record.operation.toUpperCase()}</Text>
+                        </View>
+                        <Text style={styles.auditTimestamp}>{formatAuditTime(record.timestamp)}</Text>
+                      </View>
+
+                      <Text style={styles.auditRowTitle}>{record.summary}</Text>
+                      <Text style={styles.auditRowDetail}>{formatAuditDeltaSummary(record)}</Text>
+
+                      {record.operation === "sell" ? (
+                        <View style={styles.auditSnapshotStack}>
+                          <View style={styles.auditSnapshotBlock}>
+                            <Text style={styles.auditSnapshotLabel}>Pre-sell snapshot</Text>
+                            <Text style={styles.auditSnapshotValue}>{formatPositionSnapshot(record.beforePosition)}</Text>
+                          </View>
+                          <View style={styles.auditSnapshotBlock}>
+                            <Text style={styles.auditSnapshotLabel}>Post-sell snapshot</Text>
+                            <Text style={styles.auditSnapshotValue}>{formatPositionSnapshot(record.afterPosition)}</Text>
+                          </View>
+                        </View>
+                      ) : null}
                     </View>
                   ))}
                 </View>
@@ -891,6 +909,44 @@ function formatAuditTime(value: string) {
   return date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 }
 
+function formatAuditDeltaSummary(record: { deltas: { portfolioValue: number; shares: number; costBasis: number; marketValue: number; proceeds: number; realizedGainLoss: number } }) {
+  const segments = [
+    `Portfolio ${formatCurrencySigned(record.deltas.portfolioValue)}`,
+    `Shares ${formatSignedQuantity(record.deltas.shares)}`,
+    `Cost basis ${formatCurrencySigned(record.deltas.costBasis)}`,
+    `Market value ${formatCurrencySigned(record.deltas.marketValue)}`
+  ];
+
+  if (record.deltas.proceeds !== 0) {
+    segments.push(`Proceeds ${formatCurrencySigned(record.deltas.proceeds)}`);
+  }
+
+  if (record.deltas.realizedGainLoss !== 0) {
+    segments.push(`Realized ${formatCurrencySigned(record.deltas.realizedGainLoss)}`);
+  }
+
+  return segments.join(" • ");
+}
+
+function formatPositionSnapshot(snapshot: { shares: number; costBasis: number; price: number; marketValue: number; allocation: number } | null) {
+  if (!snapshot) {
+    return "No position snapshot available.";
+  }
+
+  return `Shares ${snapshot.shares.toFixed(4)} • Basis ${formatCurrencyValue(snapshot.costBasis)} • Price ${formatCurrencyValue(snapshot.price)} • Value ${formatCurrencyValue(snapshot.marketValue)} • Allocation ${snapshot.allocation.toFixed(2)}%`;
+}
+
+function formatSignedQuantity(value: number) {
+  const absolute = Math.abs(value);
+  const sign = value >= 0 ? "+" : "-";
+
+  return `${sign}${absolute.toFixed(4)}`;
+}
+
+function formatCurrencyValue(value: number) {
+  return `$${value.toLocaleString(undefined, { minimumFractionDigits: 2 })}`;
+}
+
 const styles = StyleSheet.create({
   rootGrid: {
     flex: 1
@@ -1272,11 +1328,39 @@ const styles = StyleSheet.create({
     color: colors.text,
     ...typography.label
   },
+  auditIntro: {
+    color: colors.textMuted,
+    ...typography.body
+  },
+  auditHeaderRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: spacing.sm,
+    flexWrap: "wrap"
+  },
+  auditOperationBadge: {
+    minHeight: touchTargets.minimum,
+    paddingHorizontal: spacing.sm,
+    borderRadius: radius.pill,
+    backgroundColor: colors.chartGlow,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  auditOperationBadgeText: {
+    color: colors.text,
+    ...typography.label
+  },
+  auditTimestamp: {
+    color: colors.textMuted,
+    ...typography.valueSmall
+  },
   auditRow: {
-    gap: spacing.xs,
+    gap: spacing.sm,
     borderLeftWidth: 2,
     borderLeftColor: colors.divider,
-    paddingLeft: spacing.sm
+    paddingLeft: spacing.sm,
+    paddingVertical: spacing.xs
   },
   auditRowTitle: {
     color: colors.text,
@@ -1284,6 +1368,24 @@ const styles = StyleSheet.create({
   },
   auditRowDetail: {
     color: colors.textMuted,
+    ...typography.body
+  },
+  auditSnapshotStack: {
+    gap: spacing.sm,
+    marginTop: spacing.xs
+  },
+  auditSnapshotBlock: {
+    gap: spacing.xs,
+    borderRadius: radius.md,
+    backgroundColor: colors.surfaceMuted,
+    padding: spacing.md
+  },
+  auditSnapshotLabel: {
+    color: colors.textMuted,
+    ...typography.label
+  },
+  auditSnapshotValue: {
+    color: colors.text,
     ...typography.body
   },
   formGrid: {

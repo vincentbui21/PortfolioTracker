@@ -14,6 +14,27 @@ export type PortfolioActivity = {
   timestamp: string;
 };
 
+export type TransactionAuditOperation = "buy" | "sell" | "edit" | "delete";
+
+export type TransactionPositionSnapshot = {
+  shares: number;
+  costBasis: number;
+  price: number;
+  marketValue: number;
+  allocation: number;
+};
+
+export type TransactionAuditDelta = {
+  shares: number;
+  investedAmount: number;
+  acquisitionFees: number;
+  proceeds: number;
+  costBasis: number;
+  marketValue: number;
+  portfolioValue: number;
+  realizedGainLoss: number;
+};
+
 export type BuyTransaction = {
   id: string;
   symbol: string;
@@ -28,9 +49,11 @@ export type BuyTransaction = {
 
 export type TransactionAuditRecord = {
   id: string;
-  action: "edit" | "delete";
+  operation: TransactionAuditOperation;
+  action: TransactionAuditOperation;
   transactionId: string;
   symbol: string;
+  summary: string;
   changedFields: Array<"quantity" | "investedAmount" | "acquisitionFees" | "tradeDate" | "unitPrice">;
   before: {
     quantity: number;
@@ -38,7 +61,7 @@ export type TransactionAuditRecord = {
     acquisitionFees: number;
     tradeDate: string;
     unitPrice: number;
-  };
+  } | null;
   after: {
     quantity: number;
     investedAmount: number;
@@ -46,6 +69,9 @@ export type TransactionAuditRecord = {
     tradeDate: string;
     unitPrice: number;
   } | null;
+  beforePosition: TransactionPositionSnapshot | null;
+  afterPosition: TransactionPositionSnapshot | null;
+  deltas: TransactionAuditDelta;
   timestamp: string;
 };
 
