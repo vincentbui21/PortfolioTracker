@@ -28,6 +28,7 @@ export default function DashboardScreen() {
   const isDataStale = usePortfolioStore((state) => state.isDataStale);
   const pendingSyncCount = usePortfolioStore((state) => state.pendingSyncCount);
   const refreshError = usePortfolioStore((state) => state.refreshError);
+  const pricingStatusMessage = usePortfolioStore((state) => state.pricingStatusMessage);
   const lastUpdatedAt = usePortfolioStore((state) => state.lastUpdatedAt);
   const refreshPortfolio = usePortfolioStore((state) => state.refreshPortfolio);
   const addBuyTransaction = usePortfolioStore((state) => state.addBuyTransaction);
@@ -288,6 +289,16 @@ export default function DashboardScreen() {
               >
                 {refreshStatusMessage}
               </Text>
+
+              {pricingStatusMessage ? (
+                <Text
+                  style={styles.pricingStatus}
+                  accessibilityRole="status"
+                  accessibilityLiveRegion="polite"
+                >
+                  {pricingStatusMessage}
+                </Text>
+              ) : null}
 
               <View style={styles.refreshRow}>
                 <Text
@@ -1005,6 +1016,11 @@ const styles = StyleSheet.create({
   transitionStatus: {
     marginTop: spacing.sm,
     color: colors.text,
+    ...typography.body
+  },
+  pricingStatus: {
+    marginTop: spacing.xs,
+    color: colors.textMuted,
     ...typography.body
   },
   refreshRow: {

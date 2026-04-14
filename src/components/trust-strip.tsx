@@ -34,12 +34,14 @@ export function TrustStrip() {
   const isOffline = usePortfolioStore((state) => state.isOffline);
   const isDataStale = usePortfolioStore((state) => state.isDataStale);
   const pendingSyncCount = usePortfolioStore((state) => state.pendingSyncCount);
+  const pricingStatusMessage = usePortfolioStore((state) => state.pricingStatusMessage);
 
   const state: TrustState = isLoading ? "loading" : isOffline || pendingSyncCount > 0 ? "offline" : isDataStale ? "stale" : "fresh";
   const meta = trustStateMeta[state];
-  const helper = state === "offline" && pendingSyncCount > 0
+  const syncMessage = state === "offline" && pendingSyncCount > 0
     ? `${pendingSyncCount} queued write${pendingSyncCount === 1 ? "" : "s"} will sync after reconnect.`
-    : meta.helper;
+    : null;
+  const helper = [meta.helper, pricingStatusMessage, syncMessage].filter(Boolean).join(" ");
 
   return (
     <GlassCard

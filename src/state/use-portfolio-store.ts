@@ -11,6 +11,7 @@ import {
 	type TransactionAuditRecord,
 	type TransactionPositionSnapshot
 } from "@/src/data/portfolio-fixtures";
+import { fetchMarketQuotes, summarizeQuoteHealth, type MarketQuote, type MarketQuoteStatus } from "@/src/data/remote/market-pricing";
 
 const REFRESH_FAILURE_RATE = 0.3;
 const REFRESH_MIN_DELAY_MS = 900;
@@ -24,6 +25,7 @@ type RefreshResult = {
 	dayChange: number;
 	dayChangePercent: number;
 	assetClassSummaries: typeof portfolioFixtures.assetClassSummaries;
+	pricingStatusMessage: string | null;
 };
 
 type PortfolioSnapshot = {
@@ -69,12 +71,20 @@ type SyncableTransaction = {
 	syncStatus?: "synced" | "pending";
 };
 
+type PricingAwareHolding = typeof portfolioFixtures.holdings[number] & {
+	pricingStatus?: MarketQuoteStatus | "cached";
+	pricingUpdatedAt?: string | null;
+	pricingSource?: string | null;
+	pricingNote?: string | null;
+};
+
 type TransactionRecordValues = {
 	quantity: number;
 	investedAmount: number;
 	acquisitionFees: number;
 	tradeDate: string;
 	unitPrice: number;
+};
 
 function roundCurrency(value: number) {
 	return Number(value.toFixed(2));
@@ -231,6 +241,78 @@ function createAuditRecord({
 		timestamp
 	};
 }
+
+function getPricingStatusLabel(status?: MarketQuoteStatus | "cached") {
+	switch (status) {
+		case "live":
+			return "Live";
+		case "delayed":
+			return "Delayed";
+		case "unavailable":
+			return "Unavailable";
+		case "cached":
+			return "Cached";
+		default:
+			return "Cached";
+	}
+}
+
+function mergeMarketQuotesIntoHoldings({
+	holdings,
+	quotes,
+	asOf
+}: {
+	holdings: typeof portfolioFixtures.holdings;
+	quotes: Record<string, MarketQuote>;
+	asOf: string;
+}): PricingAwareHolding[] {
+	return holdings.map((holding) => {
+		if (holding.symbol === "CASH") {
+			return {
+				...holding,
+				pricingStatus: "cached",
+				pricingUpdatedAt: asOf,
+				pricingSource: "Cash reserve",
+				pricingNote: "Cash uses a static balance and does not require market data."
+			};
+		}
+
+		const quote = quotes[holding.symbol];
+
+		if (!quote) {
+			return {
+				...holding,
+				pricingStatus: "unavailable",
+				pricingUpdatedAt: asOf,
+				pricingSource: null,
+				pricingNote: "No pricing quote returned. Using the previous value."
+			};
+		}
+
+		if (quote.price === null) {
+			return {
+				...holding,
+				pricingStatus: quote.status,
+				pricingUpdatedAt: quote.asOf ?? asOf,
+				pricingSource: quote.source,
+				pricingNote: quote.note
+			};
+		}
+
+		return {
+			...holding,
+			price: quote.price,
+			pricingStatus: quote.status,
+			pricingUpdatedAt: quote.asOf ?? asOf,
+			pricingSource: quote.source,
+			pricingNote: quote.note
+		};
+	});
+}
+
+function summarizePricingStatus(quotes: Record<string, MarketQuote>) {
+	return summarizeQuoteHealth(Object.values(quotes));
+}
 function normalizeSellTransactionValues({
 	quantity,
 	proceeds,
@@ -348,7 +430,7 @@ function applyTransactionLotToHoldings({
 	transaction,
 	direction
 }: {
-	holdings: typeof portfolioFixtures.holdings;
+	holdings: PricingAwareHolding[];
 	transaction: typeof portfolioFixtures.transactions[number];
 	direction: 1 | -1;
 }) {
@@ -400,7 +482,7 @@ function applyBuyTransactionToHoldings({
 	holdings,
 	transaction
 }: {
-	holdings: typeof portfolioFixtures.holdings;
+	holdings: PricingAwareHolding[];
 	transaction: BuyTransactionRecord;
 }) {
 	const symbol = transaction.symbol;
@@ -443,7 +525,7 @@ function applySellTransactionToHoldings({
 	holdings,
 	transaction
 }: {
-	holdings: typeof portfolioFixtures.holdings;
+	holdings: PricingAwareHolding[];
 	transaction: SellTransactionRecord;
 }) {
 	const symbol = transaction.symbol;
@@ -539,7 +621,7 @@ function recomputeFromTransactions({
 	transactions,
 	sellTransactions
 }: {
-	startingHoldings: typeof portfolioFixtures.holdings;
+	startingHoldings: PricingAwareHolding[];
 	transactions: BuyTransactionRecord[];
 	sellTransactions: SellTransactionRecord[];
 }) {
@@ -556,7 +638,50 @@ function recomputeFromTransactions({
 	return derivePortfolioSnapshot(holdings);
 }
 
-function derivePortfolioSnapshot(holdings: typeof portfolioFixtures.holdings): PortfolioSnapshot {
+function createValuationBaselineHoldings(currentHoldings: PricingAwareHolding[]): PricingAwareHolding[] {
+	const currentHoldingsMap = new Map(currentHoldings.map((holding) => [holding.symbol, holding]));
+	const fixtureSymbols = new Set(portfolioFixtures.holdings.map((holding) => holding.symbol));
+
+	const baselineHoldings = portfolioFixtures.holdings.map((fixtureHolding) => {
+		if (fixtureHolding.symbol === "CASH") {
+			return fixtureHolding;
+		}
+
+		const currentHolding = currentHoldingsMap.get(fixtureHolding.symbol);
+
+		if (!currentHolding || !Number.isFinite(currentHolding.price)) {
+			return fixtureHolding;
+		}
+
+		return {
+			...fixtureHolding,
+			price: roundCurrency(currentHolding.price),
+			pricingStatus: currentHolding.pricingStatus,
+			pricingUpdatedAt: currentHolding.pricingUpdatedAt ?? null,
+			pricingSource: currentHolding.pricingSource ?? null,
+			pricingNote: currentHolding.pricingNote ?? null
+		};
+	});
+
+	const syntheticBaselines = currentHoldings
+		.filter((holding) => !fixtureSymbols.has(holding.symbol) && holding.symbol !== "CASH")
+		.map((holding) => ({
+			symbol: holding.symbol,
+			name: holding.name,
+			shares: 0,
+			price: roundCurrency(holding.price),
+			costBasis: 0,
+			allocation: 0,
+			pricingStatus: holding.pricingStatus,
+			pricingUpdatedAt: holding.pricingUpdatedAt ?? null,
+			pricingSource: holding.pricingSource ?? null,
+			pricingNote: holding.pricingNote ?? null
+		}));
+
+	return [...baselineHoldings, ...syntheticBaselines];
+}
+
+function derivePortfolioSnapshot(holdings: PricingAwareHolding[]): PortfolioSnapshot {
 	const totalValue = roundCurrency(holdings.reduce((sum, holding) => sum + holding.shares * holding.price, 0));
 	const overallCostBasis = roundCurrency(holdings.reduce((sum, holding) => sum + holding.costBasis, 0));
 	const overallGainLoss = roundCurrency(totalValue - overallCostBasis);
@@ -627,44 +752,19 @@ function derivePortfolioSnapshot(holdings: typeof portfolioFixtures.holdings): P
 	};
 }
 
-function delay(ms: number) {
-	return new Promise<void>((resolve) => {
-		setTimeout(resolve, ms);
-	});
-}
-
-function randomInRange(min: number, max: number) {
-	return Math.floor(Math.random() * (max - min + 1)) + min;
-}
-
 async function fetchLatestValuationsFromPricing(
-	holdings: typeof portfolioFixtures.holdings,
+	holdings: PricingAwareHolding[],
 	baselineTotalValue: number
 ): Promise<RefreshResult> {
-	await delay(randomInRange(REFRESH_MIN_DELAY_MS, REFRESH_MAX_DELAY_MS));
-
-	if (Math.random() < REFRESH_FAILURE_RATE) {
-		throw new Error("Pricing service timeout");
-	}
-
-	const updatedHoldings = holdings.map((holding) => {
-		if (holding.symbol === "CASH") {
-			return holding;
-		}
-
-		const changePercent = (Math.random() - 0.5) * 0.04;
-		const nextPrice = roundCurrency(holding.price * (1 + changePercent));
-
-		return {
-			...holding,
-			price: nextPrice,
-			allocation: 0
-		};
-	});
+	const symbols = holdings.filter((holding) => holding.symbol !== "CASH").map((holding) => holding.symbol);
+	const quotes = await fetchMarketQuotes(symbols, REFRESH_MAX_DELAY_MS - 250);
+	const refreshedAt = new Date().toISOString();
+	const updatedHoldings = mergeMarketQuotesIntoHoldings({ holdings, quotes, asOf: refreshedAt });
 	const snapshot = derivePortfolioSnapshot(updatedHoldings);
 	const totalValue = snapshot.totalValue;
 	const dayChange = roundCurrency(totalValue - baselineTotalValue);
 	const dayChangePercent = baselineTotalValue > 0 ? roundCurrency((dayChange / baselineTotalValue) * 100) : 0;
+	const pricingStatusMessage = summarizePricingStatus(quotes).message;
 
 	return {
 		holdings: snapshot.holdings,
@@ -673,7 +773,8 @@ async function fetchLatestValuationsFromPricing(
 		overallGainLossPercent: snapshot.overallGainLossPercent,
 		dayChange,
 		dayChangePercent,
-		assetClassSummaries: snapshot.assetClassSummaries
+		assetClassSummaries: snapshot.assetClassSummaries,
+		pricingStatusMessage
 	};
 }
 
@@ -686,6 +787,7 @@ type PortfolioStore = typeof portfolioFixtures & {
 	pendingSyncCount: number;
 	lastUpdatedAt: string | null;
 	refreshError: string | null;
+	pricingStatusMessage: string | null;
 	realizedGainLoss: number;
 	realizedGainLossPercent: number;
 	realizedGainLossBySymbol: Record<string, number>;
@@ -713,41 +815,56 @@ export const usePortfolioStore = create<PortfolioStore>()(
 		pendingSyncCount: 0,
 		lastUpdatedAt: new Date().toISOString(),
 		refreshError: null,
+		pricingStatusMessage: null,
 		realizedGainLoss: portfolioFixtures.realizedGainLoss,
 		realizedGainLossPercent: portfolioFixtures.realizedGainLossPercent,
 		realizedGainLossBySymbol: portfolioFixtures.realizedGainLossBySymbol,
 		selectedAssetClass: portfolioFixtures.selectedAssetClass,
 		setLoading: (isLoading) => set({ isLoading }),
 		refreshPortfolio: async () => {
-		if (get().isRefreshing) {
-			return;
-		}
+			if (get().isRefreshing) {
+				return;
+			}
 
-		const previous = get();
+			const previous = get();
 
-		set({
-			isRefreshing: true,
-			refreshError: null
-		});
+			if (previous.isOffline) {
+				set({
+					isDataStale: true,
+					refreshError: "Live pricing is unavailable while offline. Showing cached values.",
+					pricingStatusMessage: "Live pricing is unavailable while offline. Showing cached values.",
+					lastUpdatedAt: previous.lastUpdatedAt
+				});
 
-		try {
-			const refreshed = await fetchLatestValuationsFromPricing(previous.holdings, previous.totalValue);
+				return;
+			}
 
 			set({
-				...refreshed,
-				isRefreshing: false,
-				isDataStale: false,
-				pendingSyncCount: previous.pendingSyncCount,
-				lastUpdatedAt: new Date().toISOString(),
-				refreshError: null
+				isRefreshing: true,
+				refreshError: null,
+				pricingStatusMessage: null
 			});
-		} catch {
-			set({
-				isRefreshing: false,
-				isDataStale: true,
-				refreshError: "Refresh did not complete. Showing your last known values. Try again in a moment."
-			});
-		}
+
+			try {
+				const refreshed = await fetchLatestValuationsFromPricing(previous.holdings, previous.totalValue);
+
+				set({
+					...refreshed,
+					isRefreshing: false,
+					isDataStale: false,
+					pendingSyncCount: previous.pendingSyncCount,
+					lastUpdatedAt: new Date().toISOString(),
+					refreshError: null,
+					pricingStatusMessage: refreshed.pricingStatusMessage
+				});
+			} catch {
+				set({
+					isRefreshing: false,
+					isDataStale: true,
+					refreshError: "Refresh did not complete. Showing your last known values. Try again in a moment.",
+					pricingStatusMessage: "Pricing refresh did not complete. Showing cached values."
+				});
+			}
 		},
 	addBuyTransaction: async (input) => {
 		const symbol = input.symbol.trim().toUpperCase();
@@ -797,7 +914,7 @@ export const usePortfolioStore = create<PortfolioStore>()(
 				}
 			];
 			const portfolioSnapshot = recomputeFromTransactions({
-				startingHoldings: portfolioFixtures.holdings,
+				startingHoldings: createValuationBaselineHoldings(currentState.holdings),
 				transactions: nextTransactions,
 				sellTransactions: currentState.sellTransactions
 			});
@@ -933,7 +1050,7 @@ export const usePortfolioStore = create<PortfolioStore>()(
 			};
 			const nextSellTransactions = [sellTransaction, ...stateBeforeSell.sellTransactions];
 			const portfolioSnapshot = recomputeFromTransactions({
-				startingHoldings: portfolioFixtures.holdings,
+				startingHoldings: createValuationBaselineHoldings(stateBeforeSell.holdings),
 				transactions: stateBeforeSell.transactions,
 				sellTransactions: nextSellTransactions
 			});
@@ -1071,7 +1188,7 @@ export const usePortfolioStore = create<PortfolioStore>()(
 				transaction.id === transactionId ? updatedTransaction : transaction
 			);
 			const portfolioSnapshot = recomputeFromTransactions({
-				startingHoldings: portfolioFixtures.holdings,
+				startingHoldings: createValuationBaselineHoldings(currentState.holdings),
 				transactions: nextTransactions,
 				sellTransactions: currentState.sellTransactions
 			});
@@ -1186,7 +1303,7 @@ export const usePortfolioStore = create<PortfolioStore>()(
 
 			const nextTransactions = currentState.transactions.filter((item) => item.id !== normalizedTransactionId);
 			const portfolioSnapshot = recomputeFromTransactions({
-				startingHoldings: portfolioFixtures.holdings,
+				startingHoldings: createValuationBaselineHoldings(currentState.holdings),
 				transactions: nextTransactions,
 				sellTransactions: currentState.sellTransactions
 			});
@@ -1321,6 +1438,7 @@ export const usePortfolioStore = create<PortfolioStore>()(
 		overallGainLossPercent: state.overallGainLossPercent,
 		dayChange: state.dayChange,
 		dayChangePercent: state.dayChangePercent,
+		pricingStatusMessage: state.pricingStatusMessage,
 		realizedGainLoss: state.realizedGainLoss,
 		realizedGainLossPercent: state.realizedGainLossPercent,
 		realizedGainLossBySymbol: state.realizedGainLossBySymbol,

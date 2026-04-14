@@ -37,6 +37,9 @@ export default function HoldingsScreen() {
           const gainLossTone = gainLoss >= 0 ? "gain" : "loss";
           const realizedGainLoss = realizedGainLossBySymbol[holding.symbol] ?? 0;
           const realizedTone = realizedGainLoss >= 0 ? "gain" : "loss";
+          const pricingStatusLabel = getPricingStatusLabel(holding.pricingStatus);
+          const pricingBadgeTone = getPricingBadgeTone(holding.pricingStatus);
+          const showPricingNote = (holding.pricingStatus === "delayed" || holding.pricingStatus === "unavailable") && Boolean(holding.pricingNote);
 
           return (
             <GlassCard
@@ -44,18 +47,23 @@ export default function HoldingsScreen() {
               style={[styles.card, isTablet && styles.cardTablet]}
               accessible
               accessibilityRole="summary"
-              accessibilityLabel={`${holding.symbol} ${holding.name}. Allocation ${holding.allocation.toFixed(1)} percent. Market value ${marketValue.toFixed(2)} dollars. Unrealized profit or loss ${gainLoss >= 0 ? "gain" : "loss"} ${Math.abs(gainLoss).toFixed(2)} dollars. Realized profit or loss ${realizedGainLoss >= 0 ? "gain" : "loss"} ${Math.abs(realizedGainLoss).toFixed(2)} dollars.`}
+              accessibilityLabel={`${holding.symbol} ${holding.name}. ${pricingStatusLabel} pricing.${showPricingNote ? ` ${holding.pricingNote}` : ""} Allocation ${holding.allocation.toFixed(1)} percent. Market value ${marketValue.toFixed(2)} dollars. Unrealized profit or loss ${gainLoss >= 0 ? "gain" : "loss"} ${Math.abs(gainLoss).toFixed(2)} dollars. Realized profit or loss ${realizedGainLoss >= 0 ? "gain" : "loss"} ${Math.abs(realizedGainLoss).toFixed(2)} dollars.`}
               accessibilityHint="Holding summary card with valuation, allocation, and position metrics."
             >
               <View style={styles.cardHeader}>
                 <View>
                   <Text style={styles.symbol}>{holding.symbol}</Text>
                   <Text style={styles.name}>{holding.name}</Text>
+                  <View style={[styles.pricingBadge, pricingBadgeTone.badge]}>
+                    <Text style={[styles.pricingBadgeText, pricingBadgeTone.text]}>{pricingStatusLabel} pricing</Text>
+                  </View>
                 </View>
                 <MoneyText tone="primary" variant="small" style={styles.allocation}>
                   {holding.allocation.toFixed(1)}%
                 </MoneyText>
               </View>
+
+              {showPricingNote ? <Text style={styles.pricingNote}>{holding.pricingNote}</Text> : null}
 
               <View style={[styles.metricsRow, isTablet && styles.metricsRowTablet]}>
                 <Metric label="Shares" value={holding.shares.toFixed(2)} />
@@ -80,6 +88,44 @@ function Metric({ label, value, tone = "default" }: { label: string; value: stri
       </MoneyText>
     </View>
   );
+}
+
+function getPricingStatusLabel(status?: "live" | "delayed" | "unavailable" | "cached") {
+  switch (status) {
+    case "live":
+      return "Live";
+    case "delayed":
+      return "Delayed";
+    case "unavailable":
+      return "Unavailable";
+    default:
+      return "Cached";
+  }
+}
+
+function getPricingBadgeTone(status?: "live" | "delayed" | "unavailable" | "cached") {
+  switch (status) {
+    case "live":
+      return {
+        badge: styles.pricingBadgeLive,
+        text: styles.pricingBadgeLiveText
+      };
+    case "delayed":
+      return {
+        badge: styles.pricingBadgeDelayed,
+        text: styles.pricingBadgeDelayedText
+      };
+    case "unavailable":
+      return {
+        badge: styles.pricingBadgeUnavailable,
+        text: styles.pricingBadgeUnavailableText
+      };
+    default:
+      return {
+        badge: styles.pricingBadgeCached,
+        text: styles.pricingBadgeCachedText
+      };
+  }
 }
 
 const styles = StyleSheet.create({
@@ -110,6 +156,46 @@ const styles = StyleSheet.create({
   name: {
     color: colors.textMuted,
     marginTop: spacing.xs,
+    ...typography.body
+  },
+  pricingBadge: {
+    borderRadius: radius.pill,
+    alignSelf: "flex-start",
+    marginTop: spacing.xs,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.xs
+  },
+  pricingBadgeText: {
+    ...typography.label
+  },
+  pricingBadgeLive: {
+    backgroundColor: "rgba(124, 255, 138, 0.18)"
+  },
+  pricingBadgeLiveText: {
+    color: colors.gain
+  },
+  pricingBadgeDelayed: {
+    backgroundColor: "rgba(200, 255, 46, 0.2)"
+  },
+  pricingBadgeDelayedText: {
+    color: colors.primaryAction
+  },
+  pricingBadgeUnavailable: {
+    backgroundColor: "rgba(255, 107, 122, 0.18)"
+  },
+  pricingBadgeUnavailableText: {
+    color: colors.loss
+  },
+  pricingBadgeCached: {
+    backgroundColor: "rgba(148, 163, 184, 0.2)"
+  },
+  pricingBadgeCachedText: {
+    color: colors.textMuted
+  },
+  pricingNote: {
+    color: colors.textMuted,
+    marginTop: spacing.xs,
+    marginBottom: spacing.md,
     ...typography.body
   },
   allocation: {

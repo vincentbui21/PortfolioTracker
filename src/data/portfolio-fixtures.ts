@@ -5,6 +5,10 @@ export type PortfolioHolding = {
   price: number;
   costBasis: number;
   allocation: number;
+  pricingStatus?: "live" | "delayed" | "unavailable" | "cached";
+  pricingUpdatedAt?: string | null;
+  pricingSource?: string | null;
+  pricingNote?: string | null;
 };
 
 export type PortfolioActivity = {
