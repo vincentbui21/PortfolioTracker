@@ -1,6 +1,6 @@
 import { create } from "zustand";
 
-import { portfolioFixtures } from "@/src/data/portfolio-fixtures";
+import { portfolioFixtures, type BuyTransaction, type SellTransaction, type TransactionAuditRecord } from "@/src/data/portfolio-fixtures";
 
 const REFRESH_FAILURE_RATE = 0.3;
 const REFRESH_MIN_DELAY_MS = 900;
@@ -40,7 +40,17 @@ export type EditTransactionInput = {
 	acquisitionFees: number;
 };
 
+export type SellTransactionInput = {
+	symbol: string;
+	quantity: number;
+	proceeds: number;
+	tradeDate: string;
+};
+
 type TransactionActionResult = Promise<{ success: true } | { success: false; error: string }>;
+
+type BuyTransactionRecord = BuyTransaction;
+type SellTransactionRecord = SellTransaction;
 
 function roundCurrency(value: number) {
 	return Number(value.toFixed(2));
@@ -92,6 +102,28 @@ function normalizeTransactionValues({
 	};
 }
 
+function normalizeSellTransactionValues({
+	quantity,
+	proceeds,
+	tradeDate
+}: {
+	quantity: number;
+	proceeds: number;
+	tradeDate: string;
+}) {
+	const normalizedQuantity = roundQuantity(quantity);
+	const normalizedProceeds = roundCurrency(proceeds);
+	const normalizedTradeDate = tradeDate.trim();
+	const unitPrice = roundCurrency(normalizedProceeds / normalizedQuantity);
+
+	return {
+		quantity: normalizedQuantity,
+		proceeds: normalizedProceeds,
+		tradeDate: normalizedTradeDate,
+		unitPrice
+	};
+}
+
 function getTransactionValidationError({
 	symbol,
 	quantity,
@@ -129,6 +161,36 @@ function getTransactionValidationError({
 
 	if (Number.isNaN(tradeDateValue.getTime())) {
 		return "Enter a valid trade date.";
+	}
+
+	return null;
+}
+
+function getSellTransactionValidationError({
+	symbol,
+	quantity,
+	proceeds,
+	tradeDate,
+	availableQuantity
+}: {
+	symbol: string;
+	quantity: number;
+	proceeds: number;
+	tradeDate: string;
+	availableQuantity: number;
+}) {
+	const baseValidation = getTransactionValidationError({ symbol, quantity, investedAmount: proceeds, acquisitionFees: 0, tradeDate });
+
+	if (baseValidation && baseValidation !== "Enter a valid invested amount greater than zero.") {
+		return baseValidation;
+	}
+
+	if (!Number.isFinite(proceeds) || proceeds <= 0) {
+		return "Enter a valid proceeds amount greater than zero.";
+	}
+
+	if (quantity > availableQuantity) {
+		return `You can only sell up to ${availableQuantity.toFixed(4)} shares.`;
 	}
 
 	return null;
@@ -187,9 +249,99 @@ function applyTransactionLotToHoldings({
 	return nextHoldings;
 }
 
+function applyBuyTransactionToHoldings({
+	holdings,
+	transaction
+}: {
+	holdings: typeof portfolioFixtures.holdings;
+	transaction: BuyTransactionRecord;
+}) {
+	const symbol = transaction.symbol;
+	const existingHolding = holdings.find((holding) => holding.symbol === symbol);
+	const lotShares = transaction.quantity;
+	const lotCostBasis = roundCurrency(transaction.investedAmount + transaction.acquisitionFees);
+
+	if (!existingHolding) {
+		return [
+			...holdings,
+			{
+				symbol,
+				name: `${symbol} position`,
+				shares: lotShares,
+				price: transaction.unitPrice,
+				costBasis: lotCostBasis,
+				allocation: 0
+			}
+		];
+	}
+
+	const nextShares = roundQuantity(existingHolding.shares + lotShares);
+	const nextCostBasis = roundCurrency(existingHolding.costBasis + lotCostBasis);
+
+	return holdings.map((holding) => {
+		if (holding.symbol !== symbol) {
+			return holding;
+		}
+
+		return {
+			...holding,
+			shares: nextShares,
+			costBasis: nextCostBasis,
+			price: holding.price > 0 ? holding.price : transaction.unitPrice
+		};
+	});
+}
+
+function applySellTransactionToHoldings({
+	holdings,
+	transaction
+}: {
+	holdings: typeof portfolioFixtures.holdings;
+	transaction: SellTransactionRecord;
+}) {
+	const symbol = transaction.symbol;
+	const existingHolding = holdings.find((holding) => holding.symbol === symbol);
+
+	if (!existingHolding) {
+		return holdings;
+	}
+
+	const averageCostPerShare = existingHolding.shares > 0 ? existingHolding.costBasis / existingHolding.shares : 0;
+	const costBasisDisposed = roundCurrency(averageCostPerShare * transaction.quantity);
+	const nextShares = roundQuantity(Math.max(existingHolding.shares - transaction.quantity, 0));
+	const nextCostBasis = roundCurrency(Math.max(existingHolding.costBasis - costBasisDisposed, 0));
+
+	const holdingsAfterSell = holdings
+		.map((holding) => {
+			if (holding.symbol !== symbol) {
+				return holding;
+			}
+
+			return {
+				...holding,
+				shares: nextShares,
+				costBasis: nextCostBasis,
+				price: holding.price
+			};
+		});
+
+	const cashHoldingIndex = holdingsAfterSell.findIndex((holding) => holding.symbol === "CASH");
+
+	if (cashHoldingIndex >= 0) {
+		const cashHolding = holdingsAfterSell[cashHoldingIndex];
+		holdingsAfterSell[cashHoldingIndex] = {
+			...cashHolding,
+			price: roundCurrency(cashHolding.price + transaction.proceeds),
+			costBasis: roundCurrency(cashHolding.costBasis + transaction.proceeds)
+		};
+	}
+
+	return holdingsAfterSell;
+}
+
 function getChangedFields(
-	before: typeof portfolioFixtures.transactions[number],
-	after: typeof portfolioFixtures.transactions[number]
+	before: BuyTransactionRecord,
+	after: BuyTransactionRecord
 ) {
 	const changedFields: Array<"quantity" | "investedAmount" | "acquisitionFees" | "tradeDate" | "unitPrice"> = [];
 
@@ -214,6 +366,47 @@ function getChangedFields(
 	}
 
 	return changedFields;
+}
+
+function deriveRealizedTotalsFromSellTransactions(sellTransactions: SellTransactionRecord[]) {
+	const realizedGainLossBySymbol: Record<string, number> = {};
+	let realizedGainLoss = 0;
+	let realizedCostBasis = 0;
+
+	for (const transaction of sellTransactions) {
+		realizedGainLoss += transaction.realizedGainLoss;
+		realizedCostBasis += transaction.costBasisDisposed;
+		realizedGainLossBySymbol[transaction.symbol] = roundCurrency((realizedGainLossBySymbol[transaction.symbol] ?? 0) + transaction.realizedGainLoss);
+	}
+
+	return {
+		realizedGainLoss: roundCurrency(realizedGainLoss),
+		realizedCostBasis: roundCurrency(realizedCostBasis),
+		realizedGainLossPercent: realizedCostBasis > 0 ? roundCurrency((realizedGainLoss / realizedCostBasis) * 100) : 0,
+		realizedGainLossBySymbol
+	};
+}
+
+function recomputeFromTransactions({
+	startingHoldings,
+	transactions,
+	sellTransactions
+}: {
+	startingHoldings: typeof portfolioFixtures.holdings;
+	transactions: BuyTransactionRecord[];
+	sellTransactions: SellTransactionRecord[];
+}) {
+	let holdings = startingHoldings.map((holding) => ({ ...holding }));
+
+	for (const transaction of transactions) {
+		holdings = applyBuyTransactionToHoldings({ holdings, transaction });
+	}
+
+	for (const transaction of sellTransactions) {
+		holdings = applySellTransactionToHoldings({ holdings, transaction });
+	}
+
+	return derivePortfolioSnapshot(holdings);
 }
 
 function derivePortfolioSnapshot(holdings: typeof portfolioFixtures.holdings): PortfolioSnapshot {
@@ -345,10 +538,14 @@ type PortfolioStore = typeof portfolioFixtures & {
 	isDataStale: boolean;
 	lastUpdatedAt: string | null;
 	refreshError: string | null;
+	realizedGainLoss: number;
+	realizedGainLossPercent: number;
+	realizedGainLossBySymbol: Record<string, number>;
 	selectedAssetClass: typeof portfolioFixtures.selectedAssetClass;
 	setLoading: (isLoading: boolean) => void;
 	refreshPortfolio: () => Promise<void>;
 	addBuyTransaction: (input: BuyTransactionInput) => TransactionActionResult;
+	addSellTransaction: (input: SellTransactionInput) => TransactionActionResult;
 	editTransaction: (input: EditTransactionInput) => TransactionActionResult;
 	deleteTransaction: (transactionId: string) => TransactionActionResult;
 	setLocalActionPending: (isLocalActionPending: boolean) => void;
@@ -366,6 +563,9 @@ export const usePortfolioStore = create<PortfolioStore>((set, get) => ({
 	isDataStale: false,
 	lastUpdatedAt: new Date().toISOString(),
 	refreshError: null,
+	realizedGainLoss: portfolioFixtures.realizedGainLoss,
+	realizedGainLossPercent: portfolioFixtures.realizedGainLossPercent,
+	realizedGainLossBySymbol: portfolioFixtures.realizedGainLossBySymbol,
 	selectedAssetClass: portfolioFixtures.selectedAssetClass,
 	setLoading: (isLoading) => set({ isLoading }),
 	refreshPortfolio: async () => {
@@ -427,32 +627,37 @@ export const usePortfolioStore = create<PortfolioStore>((set, get) => ({
 			await delay(250);
 
 			const currentState = get();
-			const transaction = {
-				id: `tx-${Date.now()}`,
-				symbol,
-				quantity: normalized.quantity,
-				investedAmount: normalized.investedAmount,
-				acquisitionFees: normalized.acquisitionFees,
-				tradeDate: normalized.tradeDate,
-				unitPrice: normalized.unitPrice,
-				createdAt: new Date().toISOString()
-			};
-
-			const updatedHoldings = applyTransactionLotToHoldings({
-				holdings: currentState.holdings,
-				transaction,
-				direction: 1
+			const nextTransactions = [
+				...currentState.transactions,
+				{
+					id: `tx-${Date.now()}`,
+					symbol,
+					quantity: normalized.quantity,
+					investedAmount: normalized.investedAmount,
+					acquisitionFees: normalized.acquisitionFees,
+					tradeDate: normalized.tradeDate,
+					unitPrice: normalized.unitPrice,
+					createdAt: new Date().toISOString()
+				}
+			];
+			const portfolioSnapshot = recomputeFromTransactions({
+				startingHoldings: portfolioFixtures.holdings,
+				transactions: nextTransactions,
+				sellTransactions: currentState.sellTransactions
 			});
-
-			const snapshot = derivePortfolioSnapshot(updatedHoldings);
+			const realizedTotals = deriveRealizedTotalsFromSellTransactions(currentState.sellTransactions);
 			const now = new Date();
 
-			const nextDayChange = roundCurrency(snapshot.totalValue - currentState.totalValue);
+			const nextDayChange = roundCurrency(portfolioSnapshot.totalValue - currentState.totalValue);
 			const nextDayChangePercent = currentState.totalValue > 0 ? roundCurrency((nextDayChange / currentState.totalValue) * 100) : 0;
 
 			set({
-				...snapshot,
-				transactions: [transaction, ...currentState.transactions],
+				...portfolioSnapshot,
+				transactions: nextTransactions,
+				sellTransactions: currentState.sellTransactions,
+				realizedGainLoss: realizedTotals.realizedGainLoss,
+				realizedGainLossPercent: realizedTotals.realizedGainLossPercent,
+				realizedGainLossBySymbol: realizedTotals.realizedGainLossBySymbol,
 				activities: [
 					{
 						id: `activity-${now.getTime()}`,
@@ -475,6 +680,95 @@ export const usePortfolioStore = create<PortfolioStore>((set, get) => ({
 			set({ isLocalActionPending: false });
 
 			return { success: false, error: "Unable to save transaction right now. Please retry." };
+		}
+	},
+	addSellTransaction: async (input) => {
+		const symbol = input.symbol.trim().toUpperCase();
+		const normalized = normalizeSellTransactionValues({
+			quantity: input.quantity,
+			proceeds: input.proceeds,
+			tradeDate: input.tradeDate
+		});
+		const currentState = get();
+		const holding = currentState.holdings.find((item) => item.symbol === symbol);
+		const validationError = getSellTransactionValidationError({
+			symbol,
+			quantity: normalized.quantity,
+			proceeds: normalized.proceeds,
+			tradeDate: normalized.tradeDate,
+			availableQuantity: holding?.shares ?? 0
+		});
+
+		if (validationError) {
+			return { success: false, error: validationError };
+		}
+
+		set({ isLocalActionPending: true });
+
+		try {
+			await delay(220);
+
+			const stateBeforeSell = get();
+			const sellingHolding = stateBeforeSell.holdings.find((item) => item.symbol === symbol);
+
+			if (!sellingHolding) {
+				set({ isLocalActionPending: false });
+				return { success: false, error: "Holding no longer exists for this symbol." };
+			}
+
+			const averageCostPerShare = sellingHolding.shares > 0 ? sellingHolding.costBasis / sellingHolding.shares : 0;
+			const costBasisDisposed = roundCurrency(averageCostPerShare * normalized.quantity);
+			const realizedGainLoss = roundCurrency(normalized.proceeds - costBasisDisposed);
+			const sellTransaction: SellTransactionRecord = {
+				id: `sell-${Date.now()}`,
+				symbol,
+				quantity: normalized.quantity,
+				proceeds: normalized.proceeds,
+				tradeDate: normalized.tradeDate,
+				unitPrice: normalized.unitPrice,
+				costBasisDisposed,
+				realizedGainLoss,
+				createdAt: new Date().toISOString()
+			};
+			const nextSellTransactions = [sellTransaction, ...stateBeforeSell.sellTransactions];
+			const portfolioSnapshot = recomputeFromTransactions({
+				startingHoldings: portfolioFixtures.holdings,
+				transactions: stateBeforeSell.transactions,
+				sellTransactions: nextSellTransactions
+			});
+			const realizedTotals = deriveRealizedTotalsFromSellTransactions(nextSellTransactions);
+			const now = new Date();
+			const nextDayChange = roundCurrency(portfolioSnapshot.totalValue - stateBeforeSell.totalValue);
+			const nextDayChangePercent = stateBeforeSell.totalValue > 0 ? roundCurrency((nextDayChange / stateBeforeSell.totalValue) * 100) : 0;
+
+			set({
+				...portfolioSnapshot,
+				transactions: stateBeforeSell.transactions,
+				sellTransactions: nextSellTransactions,
+				realizedGainLoss: realizedTotals.realizedGainLoss,
+				realizedGainLossPercent: realizedTotals.realizedGainLossPercent,
+				realizedGainLossBySymbol: realizedTotals.realizedGainLossBySymbol,
+				activities: [
+					{
+						id: `activity-${now.getTime()}`,
+						title: `Sell recorded for ${symbol}`,
+						detail: `Sold ${normalized.quantity.toFixed(4)} shares for $${normalized.proceeds.toFixed(2)} and realized $${realizedGainLoss.toFixed(2)}.`,
+						timestamp: formatRelativeTimestamp(now)
+					},
+					...stateBeforeSell.activities
+				],
+				dayChange: nextDayChange,
+				dayChangePercent: nextDayChangePercent,
+				isLocalActionPending: false,
+				isDataStale: false,
+				refreshError: null,
+				lastUpdatedAt: now.toISOString()
+			});
+
+			return { success: true };
+		} catch {
+			set({ isLocalActionPending: false });
+			return { success: false, error: "Unable to save sell transaction right now. Please retry." };
 		}
 	},
 	editTransaction: async (input) => {
@@ -525,20 +819,15 @@ export const usePortfolioStore = create<PortfolioStore>((set, get) => ({
 				tradeDate: normalized.tradeDate,
 				unitPrice: normalized.unitPrice
 			};
-
-			const holdingsWithoutBefore = applyTransactionLotToHoldings({
-				holdings: currentState.holdings,
-				transaction: existingTransaction,
-				direction: -1
+			const nextTransactions = currentState.transactions.map((transaction) =>
+				transaction.id === transactionId ? updatedTransaction : transaction
+			);
+			const portfolioSnapshot = recomputeFromTransactions({
+				startingHoldings: portfolioFixtures.holdings,
+				transactions: nextTransactions,
+				sellTransactions: currentState.sellTransactions
 			});
-
-			const nextHoldings = applyTransactionLotToHoldings({
-				holdings: holdingsWithoutBefore,
-				transaction: updatedTransaction,
-				direction: 1
-			});
-
-			const snapshot = derivePortfolioSnapshot(nextHoldings);
+			const realizedTotals = deriveRealizedTotalsFromSellTransactions(currentState.sellTransactions);
 			const changedFields = getChangedFields(existingTransaction, updatedTransaction);
 
 			if (changedFields.length === 0) {
@@ -547,14 +836,16 @@ export const usePortfolioStore = create<PortfolioStore>((set, get) => ({
 			}
 
 			const now = new Date();
-			const nextDayChange = roundCurrency(snapshot.totalValue - currentState.totalValue);
+			const nextDayChange = roundCurrency(portfolioSnapshot.totalValue - currentState.totalValue);
 			const nextDayChangePercent = currentState.totalValue > 0 ? roundCurrency((nextDayChange / currentState.totalValue) * 100) : 0;
 
 			set({
-				...snapshot,
-				transactions: currentState.transactions.map((transaction) =>
-					transaction.id === transactionId ? updatedTransaction : transaction
-				),
+				...portfolioSnapshot,
+				transactions: nextTransactions,
+				sellTransactions: currentState.sellTransactions,
+				realizedGainLoss: realizedTotals.realizedGainLoss,
+				realizedGainLossPercent: realizedTotals.realizedGainLossPercent,
+				realizedGainLossBySymbol: realizedTotals.realizedGainLossBySymbol,
 				auditRecords: [
 					{
 						id: `audit-${now.getTime()}-${transactionId}`,
@@ -628,14 +919,24 @@ export const usePortfolioStore = create<PortfolioStore>((set, get) => ({
 				transaction,
 				direction: -1
 			});
-			const snapshot = derivePortfolioSnapshot(nextHoldings);
+			const nextTransactions = currentState.transactions.filter((item) => item.id !== normalizedTransactionId);
+			const portfolioSnapshot = recomputeFromTransactions({
+				startingHoldings: portfolioFixtures.holdings,
+				transactions: nextTransactions,
+				sellTransactions: currentState.sellTransactions
+			});
+			const realizedTotals = deriveRealizedTotalsFromSellTransactions(currentState.sellTransactions);
 			const now = new Date();
-			const nextDayChange = roundCurrency(snapshot.totalValue - currentState.totalValue);
+			const nextDayChange = roundCurrency(portfolioSnapshot.totalValue - currentState.totalValue);
 			const nextDayChangePercent = currentState.totalValue > 0 ? roundCurrency((nextDayChange / currentState.totalValue) * 100) : 0;
 
 			set({
-				...snapshot,
-				transactions: currentState.transactions.filter((item) => item.id !== normalizedTransactionId),
+				...portfolioSnapshot,
+				transactions: nextTransactions,
+				sellTransactions: currentState.sellTransactions,
+				realizedGainLoss: realizedTotals.realizedGainLoss,
+				realizedGainLossPercent: realizedTotals.realizedGainLossPercent,
+				realizedGainLossBySymbol: realizedTotals.realizedGainLossBySymbol,
 				auditRecords: [
 					{
 						id: `audit-${now.getTime()}-${normalizedTransactionId}`,

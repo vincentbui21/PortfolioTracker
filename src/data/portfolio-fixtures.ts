@@ -48,6 +48,18 @@ export type TransactionAuditRecord = {
   timestamp: string;
 };
 
+export type SellTransaction = {
+  id: string;
+  symbol: string;
+  quantity: number;
+  proceeds: number;
+  tradeDate: string;
+  unitPrice: number;
+  costBasisDisposed: number;
+  realizedGainLoss: number;
+  createdAt: string;
+};
+
 export type AssetClassKey = "all" | "equities" | "etfs" | "cash";
 
 export type AssetClassSummary = {
@@ -65,7 +77,9 @@ export const portfolioFixtures = {
   overallGainLossPercent: 17.28,
   dayChange: 124.44,
   dayChangePercent: 0.29,
-  realizedGainLoss: 3512.08,
+  realizedGainLoss: 0,
+  realizedGainLossPercent: 0,
+  realizedGainLossBySymbol: {} as Record<string, number>,
   selectedAssetClass: "all" as AssetClassKey,
   holdings: [
     {
@@ -152,5 +166,6 @@ export const portfolioFixtures = {
     }
   ] satisfies PortfolioActivity[],
   transactions: [] satisfies BuyTransaction[],
+  sellTransactions: [] satisfies SellTransaction[],
   auditRecords: [] satisfies TransactionAuditRecord[]
 };

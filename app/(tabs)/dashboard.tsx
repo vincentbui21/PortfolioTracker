@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { Screen } from "@/src/components/screen";
 import { GlassCard } from "@/src/components/glass-card";
@@ -29,10 +29,14 @@ export default function DashboardScreen() {
   const lastUpdatedAt = usePortfolioStore((state) => state.lastUpdatedAt);
   const refreshPortfolio = usePortfolioStore((state) => state.refreshPortfolio);
   const addBuyTransaction = usePortfolioStore((state) => state.addBuyTransaction);
+  const addSellTransaction = usePortfolioStore((state) => state.addSellTransaction);
   const editTransaction = usePortfolioStore((state) => state.editTransaction);
   const deleteTransaction = usePortfolioStore((state) => state.deleteTransaction);
   const transactions = usePortfolioStore((state) => state.transactions);
+  const sellTransactions = usePortfolioStore((state) => state.sellTransactions);
   const auditRecords = usePortfolioStore((state) => state.auditRecords);
+  const realizedGainLoss = usePortfolioStore((state) => state.realizedGainLoss);
+  const realizedGainLossPercent = usePortfolioStore((state) => state.realizedGainLossPercent);
   const selectedAssetClass = usePortfolioStore((state) => state.selectedAssetClass);
   const setSelectedAssetClass = usePortfolioStore((state) => state.setSelectedAssetClass);
   const assetClassSummaries = usePortfolioStore((state) => state.assetClassSummaries);
@@ -57,6 +61,26 @@ export default function DashboardScreen() {
   const [buyAcquisitionFees, setBuyAcquisitionFees] = useState("0.00");
   const [buyFeedback, setBuyFeedback] = useState<string | null>(null);
   const [editingTransactionId, setEditingTransactionId] = useState<string | null>(null);
+  const sellSymbols = holdings.filter((holding) => holding.symbol !== "CASH" && holding.shares > 0).map((holding) => holding.symbol);
+  const defaultSellSymbol = sellSymbols[0] ?? "";
+  const [isSellFormVisible, setIsSellFormVisible] = useState(false);
+  const [sellSymbol, setSellSymbol] = useState(defaultSellSymbol);
+  const [sellQuantity, setSellQuantity] = useState("");
+  const [sellProceeds, setSellProceeds] = useState("");
+  const [sellTradeDate, setSellTradeDate] = useState(getTodayDateIso());
+  const [sellFeedback, setSellFeedback] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (buySymbols.length > 0 && !buySymbols.includes(buySymbol)) {
+      setBuySymbol(buySymbols[0]);
+    }
+  }, [buySymbols, buySymbol]);
+
+  useEffect(() => {
+    if (sellSymbols.length > 0 && !sellSymbols.includes(sellSymbol)) {
+      setSellSymbol(sellSymbols[0]);
+    }
+  }, [sellSymbols, sellSymbol]);
 
   function resetTransactionForm() {
     setBuyQuantity("");
@@ -64,6 +88,12 @@ export default function DashboardScreen() {
     setBuyAcquisitionFees("0.00");
     setBuyTradeDate(getTodayDateIso());
     setEditingTransactionId(null);
+  }
+
+  function resetSellForm() {
+    setSellQuantity("");
+    setSellProceeds("");
+    setSellTradeDate(getTodayDateIso());
   }
 
   function startEditingTransaction(transactionId: string) {
@@ -97,6 +127,37 @@ export default function DashboardScreen() {
     }
 
     setBuyFeedback("Transaction deleted and portfolio recalculated.");
+  }
+
+  async function handleSaveSellTransaction() {
+    const quantity = Number(sellQuantity);
+    const proceeds = Number(sellProceeds);
+
+    if (!sellSymbol) {
+      setSellFeedback("Choose an asset before saving.");
+      return;
+    }
+
+    if (!sellQuantity || !sellProceeds || !sellTradeDate) {
+      setSellFeedback("Complete quantity, proceeds, and date.");
+      return;
+    }
+
+    const result = await addSellTransaction({
+      symbol: sellSymbol,
+      quantity,
+      proceeds,
+      tradeDate: sellTradeDate
+    });
+
+    if (!result.success) {
+      setSellFeedback(result.error);
+      return;
+    }
+
+    setSellFeedback("Sell transaction saved. Realized P/L updated.");
+    resetSellForm();
+    setIsSellFormVisible(false);
   }
 
   async function handleSaveBuyTransaction() {
@@ -176,6 +237,19 @@ export default function DashboardScreen() {
                     {formatTrendLabel(overallGainLossPercent)} {formatPercentSigned(overallGainLossPercent)}
                   </MoneyText>{" "}
                   lifetime return
+                </Text>
+              </GlassCard>
+
+              <GlassCard style={styles.kpiCard} accessible accessibilityRole="summary" accessibilityLabel={`Realized profit or loss ${realizedGainLoss >= 0 ? "gain" : "loss"} ${Math.abs(realizedGainLoss).toFixed(2)} dollars, ${realizedGainLossPercent.toFixed(2)} percent.`} accessibilityHint="Realized gain or loss from completed sell transactions.">
+                <Text style={styles.kpiLabel}>Realized P/L</Text>
+                <MoneyText variant="large" tone={realizedGainLoss >= 0 ? "gain" : "loss"} style={styles.kpiValue}>
+                  {formatTrendLabel(realizedGainLoss)} {formatCurrencySigned(realizedGainLoss)}
+                </MoneyText>
+                <Text style={styles.kpiMeta}>
+                  <MoneyText tone={realizedGainLoss >= 0 ? "gain" : "loss"} variant="small">
+                    {formatTrendLabel(realizedGainLossPercent)} {formatPercentSigned(realizedGainLossPercent)}
+                  </MoneyText>{" "}
+                  realized return
                 </Text>
               </GlassCard>
             </View>
@@ -486,6 +560,134 @@ export default function DashboardScreen() {
                   {buyFeedback ? (
                     <Text style={styles.formFeedback} accessibilityRole="status" accessibilityLiveRegion="polite">
                       {buyFeedback}
+                    </Text>
+                  ) : null}
+                </View>
+              ) : null}
+            </GlassCard>
+
+            <GlassCard style={styles.transactionCard} accessible accessibilityRole="summary" accessibilityLabel="Sell transaction form" accessibilityHint="Enter quantity, proceeds, and date to save a sell transaction.">
+              <View style={styles.transactionHeaderRow}>
+                <View style={styles.transactionTitleBlock}>
+                  <Text style={styles.transactionEyebrow}>Sell lifecycle</Text>
+                  <Text style={styles.transactionTitle}>Record sell entry</Text>
+                </View>
+
+                <Pressable
+                  onPress={() => {
+                    setSellFeedback(null);
+                    if (!sellSymbol && defaultSellSymbol) {
+                      setSellSymbol(defaultSellSymbol);
+                    }
+                    setIsSellFormVisible((current) => !current);
+                  }}
+                  style={({ pressed }) => [styles.primaryAction, pressed && !isReducedMotionEnabled ? styles.primaryActionPressed : undefined]}
+                  accessibilityRole="button"
+                  accessibilityLabel={isSellFormVisible ? "Hide sell form" : "Show sell form"}
+                  accessibilityHint="Opens or collapses the sell transaction form."
+                  hitSlop={8}
+                >
+                  <Text style={styles.primaryActionText}>{isSellFormVisible ? "Hide form" : "Add sell transaction"}</Text>
+                </Pressable>
+              </View>
+
+              <View style={styles.transactionList}>
+                {sellTransactions.length === 0 ? (
+                  <Text style={styles.transactionEmpty}>No sell transactions yet. Use this form to capture proceeds and realized gains.</Text>
+                ) : (
+                  sellTransactions.map((transaction) => (
+                    <View key={transaction.id} style={styles.transactionRow}>
+                      <View style={styles.transactionRowMeta}>
+                        <Text style={styles.transactionRowTitle}>{transaction.symbol} • {transaction.tradeDate}</Text>
+                        <Text style={styles.transactionRowDetail}>
+                          Qty {transaction.quantity.toFixed(4)} • Proceeds ${transaction.proceeds.toFixed(2)} • Realized {formatTrendLabel(transaction.realizedGainLoss)} {formatCurrencySigned(transaction.realizedGainLoss)}
+                        </Text>
+                      </View>
+                    </View>
+                  ))
+                )}
+              </View>
+
+              {isSellFormVisible ? (
+                <View style={styles.formGrid}>
+                  <FieldLabel label="Asset symbol" />
+                  <View style={styles.symbolRow}>
+                    {sellSymbols.map((symbol) => {
+                      const selected = symbol === sellSymbol;
+
+                      return (
+                        <Pressable
+                          key={symbol}
+                          onPress={() => setSellSymbol(symbol)}
+                          style={({ pressed }) => [
+                            styles.symbolPill,
+                            selected ? styles.symbolPillSelected : undefined,
+                            pressed && !isReducedMotionEnabled ? styles.symbolPillPressed : undefined
+                          ]}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Select ${symbol}`}
+                          accessibilityState={{ selected }}
+                        >
+                          <Text style={[styles.symbolPillText, selected ? styles.symbolPillTextSelected : undefined]}>{symbol}</Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+
+                  <FormField
+                    label="Quantity"
+                    value={sellQuantity}
+                    onChangeText={setSellQuantity}
+                    placeholder="0.0000"
+                    keyboardType="decimal-pad"
+                  />
+
+                  <FormField
+                    label="Proceeds (USD)"
+                    value={sellProceeds}
+                    onChangeText={setSellProceeds}
+                    placeholder="0.00"
+                    keyboardType="decimal-pad"
+                  />
+
+                  <FormField
+                    label="Trade date (YYYY-MM-DD)"
+                    value={sellTradeDate}
+                    onChangeText={setSellTradeDate}
+                    placeholder="YYYY-MM-DD"
+                    keyboardType="numbers-and-punctuation"
+                  />
+
+                  <Pressable
+                    onPress={() => {
+                      void handleSaveSellTransaction();
+                    }}
+                    style={({ pressed }) => [styles.saveAction, pressed && !isReducedMotionEnabled ? styles.primaryActionPressed : undefined, isLocalActionPending ? styles.saveActionDisabled : undefined]}
+                    accessibilityRole="button"
+                    accessibilityLabel="Save sell transaction"
+                    accessibilityHint="Persists this sell entry and updates realized profit or loss."
+                    disabled={isLocalActionPending}
+                  >
+                    {isLocalActionPending ? <ActivityIndicator color={colors.primaryActionText} size="small" /> : null}
+                    <Text style={styles.primaryActionText}>{isLocalActionPending ? "Saving transaction..." : "Save sell transaction"}</Text>
+                  </Pressable>
+
+                  <Pressable
+                    onPress={() => {
+                      resetSellForm();
+                      setSellFeedback("Sell entry cleared.");
+                    }}
+                    style={({ pressed }) => [styles.cancelAction, pressed && !isReducedMotionEnabled ? styles.inlineActionPressed : undefined]}
+                    accessibilityRole="button"
+                    accessibilityLabel="Reset sell form"
+                    disabled={isLocalActionPending}
+                  >
+                    <Text style={styles.cancelActionText}>Reset sell form</Text>
+                  </Pressable>
+
+                  {sellFeedback ? (
+                    <Text style={styles.formFeedback} accessibilityRole="status" accessibilityLiveRegion="polite">
+                      {sellFeedback}
                     </Text>
                   ) : null}
                 </View>

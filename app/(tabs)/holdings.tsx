@@ -10,6 +10,7 @@ import { breakpoints } from "@/src/theme/design-tokens";
 
 export default function HoldingsScreen() {
   const holdings = usePortfolioStore((state) => state.holdings);
+  const realizedGainLossBySymbol = usePortfolioStore((state) => state.realizedGainLossBySymbol);
   const isLoading = usePortfolioStore((state) => state.isLoading);
   const { width } = useWindowDimensions();
   const isTablet = width >= breakpoints.tablet;
@@ -34,6 +35,8 @@ export default function HoldingsScreen() {
           const marketValue = holding.shares * holding.price;
           const gainLoss = marketValue - holding.costBasis;
           const gainLossTone = gainLoss >= 0 ? "gain" : "loss";
+          const realizedGainLoss = realizedGainLossBySymbol[holding.symbol] ?? 0;
+          const realizedTone = realizedGainLoss >= 0 ? "gain" : "loss";
 
           return (
             <GlassCard
@@ -41,7 +44,7 @@ export default function HoldingsScreen() {
               style={[styles.card, isTablet && styles.cardTablet]}
               accessible
               accessibilityRole="summary"
-              accessibilityLabel={`${holding.symbol} ${holding.name}. Allocation ${holding.allocation.toFixed(1)} percent. Market value ${marketValue.toFixed(2)} dollars. Profit or loss ${gainLoss >= 0 ? "gain" : "loss"} ${Math.abs(gainLoss).toFixed(2)} dollars.`}
+              accessibilityLabel={`${holding.symbol} ${holding.name}. Allocation ${holding.allocation.toFixed(1)} percent. Market value ${marketValue.toFixed(2)} dollars. Unrealized profit or loss ${gainLoss >= 0 ? "gain" : "loss"} ${Math.abs(gainLoss).toFixed(2)} dollars. Realized profit or loss ${realizedGainLoss >= 0 ? "gain" : "loss"} ${Math.abs(realizedGainLoss).toFixed(2)} dollars.`}
               accessibilityHint="Holding summary card with valuation, allocation, and position metrics."
             >
               <View style={styles.cardHeader}>
@@ -58,6 +61,7 @@ export default function HoldingsScreen() {
                 <Metric label="Shares" value={holding.shares.toFixed(2)} />
                 <Metric label="Value" value={`$${marketValue.toLocaleString(undefined, { minimumFractionDigits: 2 })}`} tone="default" />
                 <Metric label="P/L" value={`${gainLoss >= 0 ? "+" : ""}$${gainLoss.toLocaleString(undefined, { minimumFractionDigits: 2 })}`} tone={gainLossTone} />
+                <Metric label="Realized" value={`${realizedGainLoss >= 0 ? "+" : ""}$${realizedGainLoss.toLocaleString(undefined, { minimumFractionDigits: 2 })}`} tone={realizedTone} />
               </View>
             </GlassCard>
           );
