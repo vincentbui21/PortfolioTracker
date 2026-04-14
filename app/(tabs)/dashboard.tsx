@@ -17,8 +17,10 @@ export default function DashboardScreen() {
   const holdings = usePortfolioStore((state) => state.holdings);
   const portfolioName = usePortfolioStore((state) => state.portfolioName);
   const totalValue = usePortfolioStore((state) => state.totalValue);
-  const overallGainLoss = usePortfolioStore((state) => state.overallGainLoss);
-  const overallGainLossPercent = usePortfolioStore((state) => state.overallGainLossPercent);
+  const unrealizedGainLoss = usePortfolioStore((state) => state.unrealizedGainLoss);
+  const unrealizedGainLossPercent = usePortfolioStore((state) => state.unrealizedGainLossPercent);
+  const combinedGainLoss = usePortfolioStore((state) => state.combinedGainLoss);
+  const combinedGainLossPercent = usePortfolioStore((state) => state.combinedGainLossPercent);
   const dayChange = usePortfolioStore((state) => state.dayChange);
   const dayChangePercent = usePortfolioStore((state) => state.dayChangePercent);
   const holdingsCount = usePortfolioStore((state) => state.holdings.length);
@@ -239,16 +241,16 @@ export default function DashboardScreen() {
                 <Text style={styles.kpiMeta}>Across {holdingsCount} holdings</Text>
               </GlassCard>
 
-              <GlassCard style={styles.kpiCard} accessible accessibilityRole="summary" accessibilityLabel={`Overall profit or loss ${overallGainLoss >= 0 ? "gain" : "loss"} ${Math.abs(overallGainLoss).toFixed(2)} dollars, ${overallGainLossPercent.toFixed(2)} percent.`} accessibilityHint="Combined gain or loss across the portfolio.">
-                <Text style={styles.kpiLabel}>Overall P/L</Text>
-                <MoneyText variant="large" tone={overallGainLoss >= 0 ? "gain" : "loss"} style={styles.kpiValue}>
-                  {formatTrendLabel(overallGainLoss)} {formatCurrencySigned(overallGainLoss)}
+              <GlassCard style={styles.kpiCard} accessible accessibilityRole="summary" accessibilityLabel={`Unrealized profit or loss ${unrealizedGainLoss >= 0 ? "gain" : "loss"} ${Math.abs(unrealizedGainLoss).toFixed(2)} dollars, ${unrealizedGainLossPercent.toFixed(2)} percent.`} accessibilityHint="Open-position profit or loss across currently held assets.">
+                <Text style={styles.kpiLabel}>Unrealized P/L</Text>
+                <MoneyText variant="large" tone={unrealizedGainLoss >= 0 ? "gain" : "loss"} style={styles.kpiValue}>
+                  {formatTrendLabel(unrealizedGainLoss)} {formatCurrencySigned(unrealizedGainLoss)}
                 </MoneyText>
                 <Text style={styles.kpiMeta}>
-                  <MoneyText tone={overallGainLoss >= 0 ? "gain" : "loss"} variant="small">
-                    {formatTrendLabel(overallGainLossPercent)} {formatPercentSigned(overallGainLossPercent)}
+                  <MoneyText tone={unrealizedGainLoss >= 0 ? "gain" : "loss"} variant="small">
+                    {formatTrendLabel(unrealizedGainLossPercent)} {formatPercentSigned(unrealizedGainLossPercent)}
                   </MoneyText>{" "}
-                  lifetime return
+                  open-position return
                 </Text>
               </GlassCard>
 
@@ -262,6 +264,19 @@ export default function DashboardScreen() {
                     {formatTrendLabel(realizedGainLossPercent)} {formatPercentSigned(realizedGainLossPercent)}
                   </MoneyText>{" "}
                   realized return
+                </Text>
+              </GlassCard>
+
+              <GlassCard style={styles.kpiCard} accessible accessibilityRole="summary" accessibilityLabel={`Combined profit or loss ${combinedGainLoss >= 0 ? "gain" : "loss"} ${Math.abs(combinedGainLoss).toFixed(2)} dollars, ${combinedGainLossPercent.toFixed(2)} percent.`} accessibilityHint="Combined realized and unrealized portfolio performance.">
+                <Text style={styles.kpiLabel}>Combined P/L</Text>
+                <MoneyText variant="large" tone={combinedGainLoss >= 0 ? "gain" : "loss"} style={styles.kpiValue}>
+                  {formatTrendLabel(combinedGainLoss)} {formatCurrencySigned(combinedGainLoss)}
+                </MoneyText>
+                <Text style={styles.kpiMeta}>
+                  <MoneyText tone={combinedGainLoss >= 0 ? "gain" : "loss"} variant="small">
+                    {formatTrendLabel(combinedGainLossPercent)} {formatPercentSigned(combinedGainLossPercent)}
+                  </MoneyText>{" "}
+                  total performance
                 </Text>
               </GlassCard>
             </View>

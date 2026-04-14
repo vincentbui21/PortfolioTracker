@@ -47,7 +47,9 @@ const INTERVAL_META: Record<ChartInterval, { label: string; points: number; tren
 
 export default function HoldingsScreen() {
   const holdings = usePortfolioStore((state) => state.holdings);
+  const unrealizedGainLossBySymbol = usePortfolioStore((state) => state.unrealizedGainLossBySymbol);
   const realizedGainLossBySymbol = usePortfolioStore((state) => state.realizedGainLossBySymbol);
+  const combinedGainLossBySymbol = usePortfolioStore((state) => state.combinedGainLossBySymbol);
   const isLoading = usePortfolioStore((state) => state.isLoading);
   const [selectedInterval, setSelectedInterval] = useState<ChartInterval>("1M");
   const { width } = useWindowDimensions();
@@ -94,10 +96,12 @@ export default function HoldingsScreen() {
 
         {holdings.map((holding) => {
           const marketValue = holding.shares * holding.price;
-          const gainLoss = marketValue - holding.costBasis;
-          const gainLossTone = gainLoss >= 0 ? "gain" : "loss";
+          const unrealizedGainLoss = unrealizedGainLossBySymbol[holding.symbol] ?? marketValue - holding.costBasis;
+          const unrealizedTone = unrealizedGainLoss >= 0 ? "gain" : "loss";
           const realizedGainLoss = realizedGainLossBySymbol[holding.symbol] ?? 0;
           const realizedTone = realizedGainLoss >= 0 ? "gain" : "loss";
+          const combinedGainLoss = combinedGainLossBySymbol[holding.symbol] ?? unrealizedGainLoss + realizedGainLoss;
+          const combinedTone = combinedGainLoss >= 0 ? "gain" : "loss";
           const pricingStatusLabel = getPricingStatusLabel(holding.pricingStatus);
           const pricingBadgeTone = getPricingBadgeTone(holding.pricingStatus);
           const showPricingNote = (holding.pricingStatus === "delayed" || holding.pricingStatus === "unavailable") && Boolean(holding.pricingNote);
@@ -112,7 +116,7 @@ export default function HoldingsScreen() {
               style={[styles.card, isTablet && styles.cardTablet]}
               accessible
               accessibilityRole="summary"
-              accessibilityLabel={`${holding.symbol} ${holding.name}. ${pricingStatusLabel} pricing.${showPricingNote ? ` ${holding.pricingNote}` : ""} Allocation ${holding.allocation.toFixed(1)} percent. Market value ${marketValue.toFixed(2)} dollars. Unrealized profit or loss ${gainLoss >= 0 ? "gain" : "loss"} ${Math.abs(gainLoss).toFixed(2)} dollars. Realized profit or loss ${realizedGainLoss >= 0 ? "gain" : "loss"} ${Math.abs(realizedGainLoss).toFixed(2)} dollars.`}
+              accessibilityLabel={`${holding.symbol} ${holding.name}. ${pricingStatusLabel} pricing.${showPricingNote ? ` ${holding.pricingNote}` : ""} Allocation ${holding.allocation.toFixed(1)} percent. Market value ${marketValue.toFixed(2)} dollars. Unrealized profit or loss ${unrealizedGainLoss >= 0 ? "gain" : "loss"} ${Math.abs(unrealizedGainLoss).toFixed(2)} dollars. Realized profit or loss ${realizedGainLoss >= 0 ? "gain" : "loss"} ${Math.abs(realizedGainLoss).toFixed(2)} dollars. Combined performance ${combinedGainLoss >= 0 ? "gain" : "loss"} ${Math.abs(combinedGainLoss).toFixed(2)} dollars.`}
               accessibilityHint="Holding summary card with valuation, allocation, and position metrics."
             >
               <View style={styles.cardHeader}>
@@ -149,8 +153,9 @@ export default function HoldingsScreen() {
               <View style={[styles.metricsRow, isTablet && styles.metricsRowTablet]}>
                 <Metric label="Shares" value={holding.shares.toFixed(2)} />
                 <Metric label="Value" value={`$${marketValue.toLocaleString(undefined, { minimumFractionDigits: 2 })}`} tone="default" />
-                <Metric label="P/L" value={`${gainLoss >= 0 ? "+" : ""}$${gainLoss.toLocaleString(undefined, { minimumFractionDigits: 2 })}`} tone={gainLossTone} />
+                <Metric label="Unrealized" value={`${unrealizedGainLoss >= 0 ? "+" : ""}$${unrealizedGainLoss.toLocaleString(undefined, { minimumFractionDigits: 2 })}`} tone={unrealizedTone} />
                 <Metric label="Realized" value={`${realizedGainLoss >= 0 ? "+" : ""}$${realizedGainLoss.toLocaleString(undefined, { minimumFractionDigits: 2 })}`} tone={realizedTone} />
+                <Metric label="Combined" value={`${combinedGainLoss >= 0 ? "+" : ""}$${combinedGainLoss.toLocaleString(undefined, { minimumFractionDigits: 2 })}`} tone={combinedTone} />
               </View>
             </GlassCard>
           );

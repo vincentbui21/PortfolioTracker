@@ -36,6 +36,15 @@ type PortfolioSnapshot = {
 	assetClassSummaries: typeof portfolioFixtures.assetClassSummaries;
 };
 
+type CanonicalPerformanceSummary = {
+	unrealizedGainLoss: number;
+	unrealizedGainLossPercent: number;
+	combinedGainLoss: number;
+	combinedGainLossPercent: number;
+	unrealizedGainLossBySymbol: Record<string, number>;
+	combinedGainLossBySymbol: Record<string, number>;
+};
+
 export type BuyTransactionInput = {
 	symbol: string;
 	quantity: number;
@@ -616,6 +625,44 @@ function deriveRealizedTotalsFromSellTransactions(sellTransactions: SellTransact
 	};
 }
 
+function deriveUnrealizedGainLossBySymbol(holdings: PricingAwareHolding[]) {
+	return holdings.reduce<Record<string, number>>((summary, holding) => {
+		summary[holding.symbol] = roundCurrency(holding.shares * holding.price - holding.costBasis);
+		return summary;
+	}, {});
+}
+
+function deriveCanonicalPerformanceSummary({
+	holdings,
+	realizedGainLoss,
+	realizedCostBasis,
+	realizedGainLossBySymbol
+}: {
+	holdings: PricingAwareHolding[];
+	realizedGainLoss: number;
+	realizedCostBasis: number;
+	realizedGainLossBySymbol: Record<string, number>;
+}): CanonicalPerformanceSummary {
+	const unrealizedCostBasis = roundCurrency(holdings.reduce((sum, holding) => sum + holding.costBasis, 0));
+	const unrealizedGainLoss = roundCurrency(holdings.reduce((sum, holding) => sum + holding.shares * holding.price - holding.costBasis, 0));
+	const combinedCostBasis = roundCurrency(unrealizedCostBasis + realizedCostBasis);
+	const combinedGainLoss = roundCurrency(unrealizedGainLoss + realizedGainLoss);
+	const unrealizedGainLossBySymbol = deriveUnrealizedGainLossBySymbol(holdings);
+	const combinedGainLossBySymbol = Object.keys({ ...unrealizedGainLossBySymbol, ...realizedGainLossBySymbol }).reduce<Record<string, number>>((summary, symbol) => {
+		summary[symbol] = roundCurrency((unrealizedGainLossBySymbol[symbol] ?? 0) + (realizedGainLossBySymbol[symbol] ?? 0));
+		return summary;
+	}, {});
+
+	return {
+		unrealizedGainLoss,
+		unrealizedGainLossPercent: unrealizedCostBasis > 0 ? roundCurrency((unrealizedGainLoss / unrealizedCostBasis) * 100) : 0,
+		combinedGainLoss,
+		combinedGainLossPercent: combinedCostBasis > 0 ? roundCurrency((combinedGainLoss / combinedCostBasis) * 100) : 0,
+		unrealizedGainLossBySymbol,
+		combinedGainLossBySymbol
+	};
+}
+
 function recomputeFromTransactions({
 	startingHoldings,
 	transactions,
@@ -788,9 +835,16 @@ type PortfolioStore = typeof portfolioFixtures & {
 	lastUpdatedAt: string | null;
 	refreshError: string | null;
 	pricingStatusMessage: string | null;
+	unrealizedGainLoss: number;
+	unrealizedGainLossPercent: number;
 	realizedGainLoss: number;
+	realizedCostBasis: number;
 	realizedGainLossPercent: number;
 	realizedGainLossBySymbol: Record<string, number>;
+	combinedGainLoss: number;
+	combinedGainLossPercent: number;
+	unrealizedGainLossBySymbol: Record<string, number>;
+	combinedGainLossBySymbol: Record<string, number>;
 	selectedAssetClass: typeof portfolioFixtures.selectedAssetClass;
 	setLoading: (isLoading: boolean) => void;
 	refreshPortfolio: () => Promise<void>;
@@ -816,9 +870,16 @@ export const usePortfolioStore = create<PortfolioStore>()(
 		lastUpdatedAt: new Date().toISOString(),
 		refreshError: null,
 		pricingStatusMessage: null,
+		unrealizedGainLoss: portfolioFixtures.overallGainLoss,
+		unrealizedGainLossPercent: portfolioFixtures.overallGainLossPercent,
 		realizedGainLoss: portfolioFixtures.realizedGainLoss,
+		realizedCostBasis: 0,
 		realizedGainLossPercent: portfolioFixtures.realizedGainLossPercent,
 		realizedGainLossBySymbol: portfolioFixtures.realizedGainLossBySymbol,
+		combinedGainLoss: roundCurrency(portfolioFixtures.overallGainLoss + portfolioFixtures.realizedGainLoss),
+		combinedGainLossPercent: portfolioFixtures.overallGainLossPercent,
+		unrealizedGainLossBySymbol: deriveUnrealizedGainLossBySymbol(portfolioFixtures.holdings as PricingAwareHolding[]),
+		combinedGainLossBySymbol: deriveUnrealizedGainLossBySymbol(portfolioFixtures.holdings as PricingAwareHolding[]),
 		selectedAssetClass: portfolioFixtures.selectedAssetClass,
 		setLoading: (isLoading) => set({ isLoading }),
 		refreshPortfolio: async () => {
@@ -847,9 +908,16 @@ export const usePortfolioStore = create<PortfolioStore>()(
 
 			try {
 				const refreshed = await fetchLatestValuationsFromPricing(previous.holdings, previous.totalValue);
+				const canonicalPerformance = deriveCanonicalPerformanceSummary({
+					holdings: refreshed.holdings as PricingAwareHolding[],
+					realizedGainLoss: previous.realizedGainLoss,
+					realizedCostBasis: previous.realizedCostBasis,
+					realizedGainLossBySymbol: previous.realizedGainLossBySymbol
+				});
 
 				set({
 					...refreshed,
+					...canonicalPerformance,
 					isRefreshing: false,
 					isDataStale: false,
 					pendingSyncCount: previous.pendingSyncCount,
@@ -923,6 +991,12 @@ export const usePortfolioStore = create<PortfolioStore>()(
 				portfolioSnapshot.totalValue
 			);
 			const realizedTotals = deriveRealizedTotalsFromSellTransactions(currentState.sellTransactions);
+			const canonicalPerformance = deriveCanonicalPerformanceSummary({
+				holdings: portfolioSnapshot.holdings as PricingAwareHolding[],
+				realizedGainLoss: realizedTotals.realizedGainLoss,
+				realizedCostBasis: realizedTotals.realizedCostBasis,
+				realizedGainLossBySymbol: realizedTotals.realizedGainLossBySymbol
+			});
 			const now = new Date();
 			const pendingSyncCount = countPendingSyncItems(nextTransactions, currentState.sellTransactions);
 
@@ -931,9 +1005,11 @@ export const usePortfolioStore = create<PortfolioStore>()(
 
 			set({
 				...portfolioSnapshot,
+				...canonicalPerformance,
 				transactions: nextTransactions,
 				sellTransactions: currentState.sellTransactions,
 				realizedGainLoss: realizedTotals.realizedGainLoss,
+				realizedCostBasis: realizedTotals.realizedCostBasis,
 				realizedGainLossPercent: realizedTotals.realizedGainLossPercent,
 				realizedGainLossBySymbol: realizedTotals.realizedGainLossBySymbol,
 				activities: [
@@ -1059,6 +1135,12 @@ export const usePortfolioStore = create<PortfolioStore>()(
 				portfolioSnapshot.totalValue
 			) ?? createEmptyPositionSnapshot(normalized.unitPrice);
 			const realizedTotals = deriveRealizedTotalsFromSellTransactions(nextSellTransactions);
+			const canonicalPerformance = deriveCanonicalPerformanceSummary({
+				holdings: portfolioSnapshot.holdings as PricingAwareHolding[],
+				realizedGainLoss: realizedTotals.realizedGainLoss,
+				realizedCostBasis: realizedTotals.realizedCostBasis,
+				realizedGainLossBySymbol: realizedTotals.realizedGainLossBySymbol
+			});
 			const now = new Date();
 			const pendingSyncCount = countPendingSyncItems(stateBeforeSell.transactions, nextSellTransactions);
 			const nextDayChange = roundCurrency(portfolioSnapshot.totalValue - stateBeforeSell.totalValue);
@@ -1066,9 +1148,11 @@ export const usePortfolioStore = create<PortfolioStore>()(
 
 			set({
 				...portfolioSnapshot,
+				...canonicalPerformance,
 				transactions: stateBeforeSell.transactions,
 				sellTransactions: nextSellTransactions,
 				realizedGainLoss: realizedTotals.realizedGainLoss,
+				realizedCostBasis: realizedTotals.realizedCostBasis,
 				realizedGainLossPercent: realizedTotals.realizedGainLossPercent,
 				realizedGainLossBySymbol: realizedTotals.realizedGainLossBySymbol,
 				activities: [
@@ -1197,6 +1281,12 @@ export const usePortfolioStore = create<PortfolioStore>()(
 				portfolioSnapshot.totalValue
 			) ?? createEmptyPositionSnapshot(updatedTransaction.unitPrice);
 			const realizedTotals = deriveRealizedTotalsFromSellTransactions(currentState.sellTransactions);
+			const canonicalPerformance = deriveCanonicalPerformanceSummary({
+				holdings: portfolioSnapshot.holdings as PricingAwareHolding[],
+				realizedGainLoss: realizedTotals.realizedGainLoss,
+				realizedCostBasis: realizedTotals.realizedCostBasis,
+				realizedGainLossBySymbol: realizedTotals.realizedGainLossBySymbol
+			});
 			const changedFields = getChangedFields(existingTransaction, updatedTransaction);
 
 			if (changedFields.length === 0) {
@@ -1211,9 +1301,11 @@ export const usePortfolioStore = create<PortfolioStore>()(
 
 			set({
 				...portfolioSnapshot,
+				...canonicalPerformance,
 				transactions: nextTransactions,
 				sellTransactions: currentState.sellTransactions,
 				realizedGainLoss: realizedTotals.realizedGainLoss,
+				realizedCostBasis: realizedTotals.realizedCostBasis,
 				realizedGainLossPercent: realizedTotals.realizedGainLossPercent,
 				realizedGainLossBySymbol: realizedTotals.realizedGainLossBySymbol,
 				activities: [
@@ -1316,6 +1408,12 @@ export const usePortfolioStore = create<PortfolioStore>()(
 				portfolioSnapshot.totalValue
 			) ?? createEmptyPositionSnapshot(transaction.unitPrice);
 			const realizedTotals = deriveRealizedTotalsFromSellTransactions(currentState.sellTransactions);
+			const canonicalPerformance = deriveCanonicalPerformanceSummary({
+				holdings: portfolioSnapshot.holdings as PricingAwareHolding[],
+				realizedGainLoss: realizedTotals.realizedGainLoss,
+				realizedCostBasis: realizedTotals.realizedCostBasis,
+				realizedGainLossBySymbol: realizedTotals.realizedGainLossBySymbol
+			});
 			const now = new Date();
 			const pendingSyncCount = countPendingSyncItems(nextTransactions, currentState.sellTransactions);
 			const nextDayChange = roundCurrency(portfolioSnapshot.totalValue - currentState.totalValue);
@@ -1323,9 +1421,11 @@ export const usePortfolioStore = create<PortfolioStore>()(
 
 			set({
 				...portfolioSnapshot,
+				...canonicalPerformance,
 				transactions: nextTransactions,
 				sellTransactions: currentState.sellTransactions,
 				realizedGainLoss: realizedTotals.realizedGainLoss,
+				realizedCostBasis: realizedTotals.realizedCostBasis,
 				realizedGainLossPercent: realizedTotals.realizedGainLossPercent,
 				realizedGainLossBySymbol: realizedTotals.realizedGainLossBySymbol,
 				activities: [
@@ -1439,9 +1539,16 @@ export const usePortfolioStore = create<PortfolioStore>()(
 		dayChange: state.dayChange,
 		dayChangePercent: state.dayChangePercent,
 		pricingStatusMessage: state.pricingStatusMessage,
+		unrealizedGainLoss: state.unrealizedGainLoss,
+		unrealizedGainLossPercent: state.unrealizedGainLossPercent,
 		realizedGainLoss: state.realizedGainLoss,
+		realizedCostBasis: state.realizedCostBasis,
 		realizedGainLossPercent: state.realizedGainLossPercent,
 		realizedGainLossBySymbol: state.realizedGainLossBySymbol,
+		combinedGainLoss: state.combinedGainLoss,
+		combinedGainLossPercent: state.combinedGainLossPercent,
+		unrealizedGainLossBySymbol: state.unrealizedGainLossBySymbol,
+		combinedGainLossBySymbol: state.combinedGainLossBySymbol,
 		selectedAssetClass: state.selectedAssetClass,
 		assetClassSummaries: state.assetClassSummaries,
 		activities: state.activities,
