@@ -20,7 +20,12 @@ export default function DashboardScreen() {
   const dayChangePercent = usePortfolioStore((state) => state.dayChangePercent);
   const holdingsCount = usePortfolioStore((state) => state.holdings.length);
   const isLoading = usePortfolioStore((state) => state.isLoading);
+  const isRefreshing = usePortfolioStore((state) => state.isRefreshing);
   const isLocalActionPending = usePortfolioStore((state) => state.isLocalActionPending);
+  const isDataStale = usePortfolioStore((state) => state.isDataStale);
+  const refreshError = usePortfolioStore((state) => state.refreshError);
+  const lastUpdatedAt = usePortfolioStore((state) => state.lastUpdatedAt);
+  const refreshPortfolio = usePortfolioStore((state) => state.refreshPortfolio);
   const selectedAssetClass = usePortfolioStore((state) => state.selectedAssetClass);
   const setSelectedAssetClass = usePortfolioStore((state) => state.setSelectedAssetClass);
   const assetClassSummaries = usePortfolioStore((state) => state.assetClassSummaries);
@@ -28,6 +33,7 @@ export default function DashboardScreen() {
   const isTablet = width >= breakpoints.tablet;
   const isExpanded = width >= breakpoints.expanded;
   const selectedAssetClassSummary = assetClassSummaries.find((summary) => summary.key === selectedAssetClass) ?? assetClassSummaries[0];
+  const freshnessLabel = lastUpdatedAt ? formatRefreshTime(lastUpdatedAt) : "No refresh completed yet";
 
   if (isLoading) {
     return (
@@ -87,6 +93,45 @@ export default function DashboardScreen() {
                 </MoneyText>{" "}
                 today • <MoneyText tone="muted" variant="small">{dayChangePercent.toFixed(2)}%</MoneyText>
               </Text>
+
+              <View style={styles.refreshRow}>
+                <Text
+                  style={styles.refreshMeta}
+                  accessibilityRole="text"
+                  accessibilityLabel={`Portfolio freshness ${freshnessLabel}.`}
+                >
+                  {isDataStale ? "Cached values active" : "Fresh values active"} • {freshnessLabel}
+                </Text>
+
+                <Pressable
+                  onPress={() => {
+                    void refreshPortfolio();
+                  }}
+                  style={({ pressed }) => [
+                    styles.refreshAction,
+                    pressed && !isReducedMotionEnabled ? styles.refreshActionPressed : undefined,
+                    isRefreshing ? styles.refreshActionDisabled : undefined
+                  ]}
+                  disabled={isRefreshing}
+                  accessibilityRole="button"
+                  accessibilityLabel="Refresh portfolio values"
+                  accessibilityHint="Fetches latest prices. If refresh fails, your last cached values stay visible."
+                  hitSlop={8}
+                >
+                  {isRefreshing ? <ActivityIndicator size="small" color={colors.primaryActionText} /> : null}
+                  <Text style={styles.refreshActionText}>{isRefreshing ? "Refreshing..." : "Refresh values"}</Text>
+                </Pressable>
+              </View>
+
+              {refreshError ? (
+                <Text
+                  style={styles.retryHint}
+                  accessibilityRole="status"
+                  accessibilityLiveRegion="polite"
+                >
+                  {refreshError}
+                </Text>
+              ) : null}
             </GlassCard>
 
             <GlassCard
@@ -171,6 +216,16 @@ export default function DashboardScreen() {
       </View>
     </Screen>
   );
+}
+
+function formatRefreshTime(value: string) {
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) {
+    return "Waiting for valid timestamp";
+  }
+
+  return `Updated ${date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`;
 }
 
 function SummaryCard({ label, value, numeric = false, accessibilityHint }: { label: string; value: string; numeric?: boolean; accessibilityHint?: string }) {
@@ -264,6 +319,43 @@ const styles = StyleSheet.create({
     marginTop: spacing.sm,
     ...typography.body,
     color: colors.textMuted
+  },
+  refreshRow: {
+    marginTop: spacing.md,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: spacing.md,
+    flexWrap: "wrap"
+  },
+  refreshMeta: {
+    color: colors.textMuted,
+    ...typography.valueSmall
+  },
+  refreshAction: {
+    minHeight: touchTargets.minimum,
+    borderRadius: radius.pill,
+    paddingHorizontal: spacing.md,
+    backgroundColor: colors.primaryAction,
+    alignItems: "center",
+    justifyContent: "center",
+    flexDirection: "row",
+    gap: spacing.xs
+  },
+  refreshActionPressed: {
+    transform: [{ scale: 0.98 }]
+  },
+  refreshActionDisabled: {
+    opacity: 0.8
+  },
+  refreshActionText: {
+    color: colors.primaryActionText,
+    ...typography.label
+  },
+  retryHint: {
+    marginTop: spacing.sm,
+    color: colors.textMuted,
+    ...typography.body
   },
   assetTabsCard: {
     padding: spacing.md
