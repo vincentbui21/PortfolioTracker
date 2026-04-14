@@ -98,8 +98,17 @@ type GuardedOfflineQueueEntry = {
 type BuyTransactionRecord = BuyTransaction;
 type SellTransactionRecord = SellTransaction;
 
+type TransactionSyncStatus = "synced" | "pending" | "syncing" | "success" | "failed";
+
 type SyncableTransaction = {
-	syncStatus?: "synced" | "pending";
+	syncStatus?: TransactionSyncStatus;
+};
+
+type DispatchableQueueOperation = {
+	kind: "buy" | "sell" | "guarded";
+	id: string;
+	symbol: string;
+	createdAt: string;
 };
 
 type PricingAwareHolding = typeof portfolioFixtures.holdings[number] & {
@@ -372,21 +381,72 @@ function countPendingSyncItems(
 	guardedQueue: GuardedOfflineQueueEntry[] = []
 ) {
 	return (
-		transactions.filter((transaction) => transaction.syncStatus === "pending").length +
-		sellTransactions.filter((transaction) => transaction.syncStatus === "pending").length +
-		guardedQueue.filter((entry) => entry.status === "pending" || entry.status === "syncing" || entry.status === "failed").length
+		transactions.filter((transaction) => isTransactionQueued(transaction.syncStatus)).length +
+		sellTransactions.filter((transaction) => isTransactionQueued(transaction.syncStatus)).length +
+		guardedQueue.filter((entry) => isGuardedQueueQueued(entry.status)).length
 	);
 }
 
-function markTransactionSynced<T extends SyncableTransaction>(transaction: T) {
-	if (transaction.syncStatus !== "pending") {
-		return transaction;
-	}
+function isTransactionQueued(status?: TransactionSyncStatus) {
+	return status === "pending" || status === "syncing" || status === "failed";
+}
 
-	return {
-		...transaction,
-		syncStatus: "synced"
+function isGuardedQueueQueued(status: GuardedOfflineQueueStatus) {
+	return status === "pending" || status === "syncing" || status === "failed";
+}
+
+function buildDispatchQueue(state: {
+	transactions: BuyTransactionRecord[];
+	sellTransactions: SellTransactionRecord[];
+	guardedOfflineQueue: GuardedOfflineQueueEntry[];
+}) {
+	const operations: DispatchableQueueOperation[] = [
+		...state.transactions
+			.filter((transaction) => isTransactionQueued(transaction.syncStatus))
+			.map((transaction) => ({
+				kind: "buy" as const,
+				id: transaction.id,
+				symbol: transaction.symbol,
+				createdAt: transaction.createdAt
+			})),
+		...state.sellTransactions
+			.filter((transaction) => isTransactionQueued(transaction.syncStatus))
+			.map((transaction) => ({
+				kind: "sell" as const,
+				id: transaction.id,
+				symbol: transaction.symbol,
+				createdAt: transaction.createdAt
+			})),
+		...state.guardedOfflineQueue
+			.filter((entry) => isGuardedQueueQueued(entry.status))
+			.map((entry) => ({
+				kind: "guarded" as const,
+				id: entry.id,
+				symbol: entry.symbol,
+				createdAt: entry.createdAt
+			}))
+	];
+
+	const kindOrder: Record<DispatchableQueueOperation["kind"], number> = {
+		buy: 0,
+		sell: 1,
+		guarded: 2
 	};
+
+	return operations.sort((left, right) => {
+		const leftTs = new Date(left.createdAt).getTime();
+		const rightTs = new Date(right.createdAt).getTime();
+
+		if (leftTs !== rightTs) {
+			return leftTs - rightTs;
+		}
+
+		if (kindOrder[left.kind] !== kindOrder[right.kind]) {
+			return kindOrder[left.kind] - kindOrder[right.kind];
+		}
+
+		return left.id.localeCompare(right.id);
+	});
 }
 
 function getTransactionValidationError({
@@ -857,6 +917,7 @@ type PortfolioStore = typeof portfolioFixtures & {
 	isRefreshing: boolean;
 	isLocalActionPending: boolean;
 	isOffline: boolean;
+	isSyncDispatching: boolean;
 	isDataStale: boolean;
 	pendingSyncCount: number;
 	lastUpdatedAt: string | null;
@@ -893,6 +954,7 @@ export const usePortfolioStore = create<PortfolioStore>()(
 		isRefreshing: false,
 		isLocalActionPending: false,
 		isOffline: false,
+		isSyncDispatching: false,
 		isDataStale: false,
 		pendingSyncCount: 0,
 		lastUpdatedAt: new Date().toISOString(),
@@ -1007,7 +1069,7 @@ export const usePortfolioStore = create<PortfolioStore>()(
 					tradeDate: normalized.tradeDate,
 					unitPrice: normalized.unitPrice,
 					createdAt: new Date().toISOString(),
-					syncStatus: isPendingSync ? "pending" : "synced"
+					syncStatus: isPendingSync ? "pending" : "success"
 				}
 			];
 			const portfolioSnapshot = recomputeFromTransactions({
@@ -1151,7 +1213,7 @@ export const usePortfolioStore = create<PortfolioStore>()(
 				costBasisDisposed,
 				realizedGainLoss,
 				createdAt: new Date().toISOString(),
-				syncStatus: isPendingSync ? "pending" : "synced"
+				syncStatus: isPendingSync ? "pending" : "success"
 			};
 			const nextSellTransactions = [sellTransaction, ...stateBeforeSell.sellTransactions];
 			const portfolioSnapshot = recomputeFromTransactions({
@@ -1309,7 +1371,10 @@ export const usePortfolioStore = create<PortfolioStore>()(
 				acquisitionFees: normalized.acquisitionFees,
 				tradeDate: normalized.tradeDate,
 				unitPrice: normalized.unitPrice,
-				syncStatus: currentState.isOffline || existingTransaction.syncStatus === "pending" ? "pending" : "synced"
+				syncStatus:
+					currentState.isOffline || isTransactionQueued(existingTransaction.syncStatus)
+						? "pending"
+						: "success"
 			};
 			const nextTransactions = currentState.transactions.map((transaction) =>
 				transaction.id === transactionId ? updatedTransaction : transaction
@@ -1603,7 +1668,7 @@ export const usePortfolioStore = create<PortfolioStore>()(
 		const currentState = get();
 		const queuedPendingCount = countPendingSyncItems(currentState.transactions, currentState.sellTransactions, currentState.guardedOfflineQueue);
 
-		if (currentState.isOffline === isOffline && !(isOffline === false && queuedPendingCount > 0)) {
+		if (currentState.isOffline === isOffline && !(isOffline === false && queuedPendingCount > 0 && !currentState.isSyncDispatching)) {
 			return;
 		}
 
@@ -1613,43 +1678,209 @@ export const usePortfolioStore = create<PortfolioStore>()(
 		}
 
 		if (queuedPendingCount === 0) {
-			set({ isOffline: false, isDataStale: false, refreshError: null });
+			set({ isOffline: false, isSyncDispatching: false, isDataStale: false, refreshError: null });
+			return;
+		}
+
+		if (currentState.isSyncDispatching) {
+			set({ isOffline: false });
 			return;
 		}
 
 		const now = new Date();
-		const syncedTransactions = currentState.transactions.map((transaction) => markTransactionSynced(transaction));
-		const syncedSellTransactions = currentState.sellTransactions.map((transaction) => markTransactionSynced(transaction));
-		const syncedGuardedQueue = currentState.guardedOfflineQueue.map((entry) => {
-			if (entry.status === "success") {
-				return entry;
-			}
-
-			return {
-				...entry,
-				status: "success" as const
-			};
-		});
 
 		set({
 			isOffline: false,
-			transactions: syncedTransactions,
-			sellTransactions: syncedSellTransactions,
-			guardedOfflineQueue: syncedGuardedQueue,
-			pendingSyncCount: 0,
+			isSyncDispatching: true,
+			pendingSyncCount: queuedPendingCount,
 			activities: [
 				{
-					id: `activity-${now.getTime()}-sync`,
-					title: queuedPendingCount === 1 ? "Pending write synced after reconnect" : "Pending writes synced after reconnect",
-					detail: `${queuedPendingCount} queued transaction${queuedPendingCount === 1 ? "" : "s"} marked synced locally.`,
+					id: `activity-${now.getTime()}-dispatch-start`,
+					title: queuedPendingCount === 1 ? "Queued write dispatch started" : "Queued writes dispatch started",
+					detail: `Reconnect detected. Dispatching ${queuedPendingCount} queued write${queuedPendingCount === 1 ? "" : "s"} in deterministic order.`,
 					timestamp: formatRelativeTimestamp(now)
 				},
 				...currentState.activities
 			],
-			isDataStale: false,
+			isDataStale: true,
 			refreshError: null,
 			lastUpdatedAt: now.toISOString()
 		});
+
+		void (async () => {
+			let successCount = 0;
+			let failedCount = 0;
+
+			const queue = buildDispatchQueue(get());
+
+			for (const operation of queue) {
+				if (get().isOffline) {
+					break;
+				}
+
+				set((state) => {
+					if (operation.kind === "buy") {
+						return {
+							transactions: state.transactions.map((transaction) =>
+								transaction.id === operation.id && isTransactionQueued(transaction.syncStatus)
+									? { ...transaction, syncStatus: "syncing" as const }
+									: transaction
+							)
+						};
+					}
+
+					if (operation.kind === "sell") {
+						return {
+							sellTransactions: state.sellTransactions.map((transaction) =>
+								transaction.id === operation.id && isTransactionQueued(transaction.syncStatus)
+									? { ...transaction, syncStatus: "syncing" as const }
+									: transaction
+							)
+						};
+					}
+
+					return {
+						guardedOfflineQueue: state.guardedOfflineQueue.map((entry) =>
+							entry.id === operation.id && isGuardedQueueQueued(entry.status)
+								? { ...entry, status: "syncing" as const }
+								: entry
+						)
+					};
+				});
+
+				await delay(140);
+
+				try {
+					let synced = false;
+
+					set((state) => {
+						if (operation.kind === "buy") {
+							const nextTransactions = state.transactions.map((transaction) => {
+								if (transaction.id !== operation.id || !isTransactionQueued(transaction.syncStatus)) {
+									return transaction;
+								}
+
+								synced = true;
+								return { ...transaction, syncStatus: "success" as const };
+							});
+
+							return {
+								transactions: nextTransactions,
+								pendingSyncCount: countPendingSyncItems(nextTransactions, state.sellTransactions, state.guardedOfflineQueue)
+							};
+						}
+
+						if (operation.kind === "sell") {
+							const nextSellTransactions = state.sellTransactions.map((transaction) => {
+								if (transaction.id !== operation.id || !isTransactionQueued(transaction.syncStatus)) {
+									return transaction;
+								}
+
+								synced = true;
+								return { ...transaction, syncStatus: "success" as const };
+							});
+
+							return {
+								sellTransactions: nextSellTransactions,
+								pendingSyncCount: countPendingSyncItems(state.transactions, nextSellTransactions, state.guardedOfflineQueue)
+							};
+						}
+
+						const nextGuardedQueue = state.guardedOfflineQueue.map((entry) => {
+							if (entry.id !== operation.id || !isGuardedQueueQueued(entry.status)) {
+								return entry;
+							}
+
+							synced = true;
+							return { ...entry, status: "success" as const };
+						});
+
+						return {
+							guardedOfflineQueue: nextGuardedQueue,
+							pendingSyncCount: countPendingSyncItems(state.transactions, state.sellTransactions, nextGuardedQueue)
+						};
+					});
+
+					if (!synced) {
+						throw new Error("Queue operation not found during dispatch.");
+					}
+
+					successCount += 1;
+				} catch {
+					failedCount += 1;
+
+					set((state) => {
+						if (operation.kind === "buy") {
+							const nextTransactions = state.transactions.map((transaction) =>
+								transaction.id === operation.id && isTransactionQueued(transaction.syncStatus)
+									? { ...transaction, syncStatus: "failed" as const }
+									: transaction
+							);
+
+							return {
+								transactions: nextTransactions,
+								pendingSyncCount: countPendingSyncItems(nextTransactions, state.sellTransactions, state.guardedOfflineQueue)
+							};
+						}
+
+						if (operation.kind === "sell") {
+							const nextSellTransactions = state.sellTransactions.map((transaction) =>
+								transaction.id === operation.id && isTransactionQueued(transaction.syncStatus)
+									? { ...transaction, syncStatus: "failed" as const }
+									: transaction
+							);
+
+							return {
+								sellTransactions: nextSellTransactions,
+								pendingSyncCount: countPendingSyncItems(state.transactions, nextSellTransactions, state.guardedOfflineQueue)
+							};
+						}
+
+						const nextGuardedQueue = state.guardedOfflineQueue.map((entry) =>
+							entry.id === operation.id && isGuardedQueueQueued(entry.status)
+								? { ...entry, status: "failed" as const }
+								: entry
+						);
+
+						return {
+							guardedOfflineQueue: nextGuardedQueue,
+							pendingSyncCount: countPendingSyncItems(state.transactions, state.sellTransactions, nextGuardedQueue)
+						};
+					});
+				}
+			}
+
+			const finishedAt = new Date();
+			const stateAfterDispatch = get();
+			const remainingPending = countPendingSyncItems(
+				stateAfterDispatch.transactions,
+				stateAfterDispatch.sellTransactions,
+				stateAfterDispatch.guardedOfflineQueue
+			);
+
+			set((state) => ({
+				isSyncDispatching: false,
+				pendingSyncCount: remainingPending,
+				isDataStale: remainingPending > 0,
+				refreshError:
+					failedCount > 0
+						? `${failedCount} queued write${failedCount === 1 ? "" : "s"} failed to sync. Retry by toggling offline mode after verifying connectivity.`
+						: null,
+				activities: [
+					{
+						id: `activity-${finishedAt.getTime()}-dispatch-finish`,
+						title: failedCount > 0 ? "Queued dispatch completed with failures" : "Queued dispatch completed",
+						detail:
+							failedCount > 0
+								? `${successCount} write${successCount === 1 ? "" : "s"} synced, ${failedCount} failed.`
+								: `${successCount} queued write${successCount === 1 ? "" : "s"} synced successfully in deterministic order.`,
+						timestamp: formatRelativeTimestamp(finishedAt)
+					},
+					...state.activities
+				],
+				lastUpdatedAt: finishedAt.toISOString()
+			}));
+		})();
 	},
 	setDataStale: (isDataStale) => set({ isDataStale }),
 	setSelectedAssetClass: (selectedAssetClass) => set({ selectedAssetClass })

@@ -35,6 +35,7 @@ export default function DashboardScreen() {
   const isRefreshing = usePortfolioStore((state) => state.isRefreshing);
   const isLocalActionPending = usePortfolioStore((state) => state.isLocalActionPending);
   const isOffline = usePortfolioStore((state) => state.isOffline);
+  const isSyncDispatching = usePortfolioStore((state) => state.isSyncDispatching);
   const isDataStale = usePortfolioStore((state) => state.isDataStale);
   const pendingSyncCount = usePortfolioStore((state) => state.pendingSyncCount);
   const refreshError = usePortfolioStore((state) => state.refreshError);
@@ -47,6 +48,7 @@ export default function DashboardScreen() {
   const deleteTransaction = usePortfolioStore((state) => state.deleteTransaction);
   const transactions = usePortfolioStore((state) => state.transactions);
   const sellTransactions = usePortfolioStore((state) => state.sellTransactions);
+  const guardedOfflineQueue = usePortfolioStore((state) => state.guardedOfflineQueue);
   const auditRecords = usePortfolioStore((state) => state.auditRecords);
   const realizedGainLoss = usePortfolioStore((state) => state.realizedGainLoss);
   const realizedGainLossPercent = usePortfolioStore((state) => state.realizedGainLossPercent);
@@ -64,6 +66,12 @@ export default function DashboardScreen() {
   const combinedMotion = useSettleMotion(combinedGainLoss, isReducedMotionEnabled);
   const assetContextMotion = useSettleMotion(selectedAssetClass, isReducedMotionEnabled);
   const chartRevealMotion = useSettleMotion(`${selectedAssetClass}-${allocationSegments.length}`, isReducedMotionEnabled);
+  const queuedGuardedEntries = useMemo(
+    () => guardedOfflineQueue
+      .filter((entry) => entry.status !== "success")
+      .sort((left, right) => new Date(left.createdAt).getTime() - new Date(right.createdAt).getTime()),
+    [guardedOfflineQueue]
+  );
   const freshnessLabel = lastUpdatedAt ? formatRefreshTime(lastUpdatedAt) : "No refresh completed yet";
   const refreshStatusMessage = getRefreshStatusMessage({
     isRefreshing,
@@ -75,9 +83,12 @@ export default function DashboardScreen() {
     ? pendingSyncCount > 0
       ? `${pendingSyncCount} queued transaction${pendingSyncCount === 1 ? "" : "s"} will sync after reconnect.`
       : "You are offline. New buy and sell transactions will be saved locally until reconnect."
-    : pendingSyncCount > 0
-      ? `${pendingSyncCount} queued transaction${pendingSyncCount === 1 ? "" : "s"} are waiting to sync after reconnect.`
+    : isSyncDispatching
+      ? `${pendingSyncCount} queued operation${pendingSyncCount === 1 ? "" : "s"} are dispatching in deterministic order.`
+      : pendingSyncCount > 0
+        ? `${pendingSyncCount} queued operation${pendingSyncCount === 1 ? "" : "s"} are waiting to sync after reconnect.`
       : null;
+  const syncWarningBadgeText = isSyncDispatching ? "Syncing queue" : "Pending sync";
   const buySymbols = holdings.filter((holding) => holding.symbol !== "CASH").map((holding) => holding.symbol);
   const defaultBuySymbol = buySymbols[0] ?? "";
   const [isTransactionFormVisible, setIsTransactionFormVisible] = useState(false);
@@ -519,10 +530,41 @@ export default function DashboardScreen() {
                 <View style={styles.syncWarningHeader}>
                   <Text style={styles.syncWarningTitle}>Offline capture active</Text>
                   <View style={styles.syncWarningBadge}>
-                    <Text style={styles.syncWarningBadgeText}>Pending sync</Text>
+                    <Text style={styles.syncWarningBadgeText}>{syncWarningBadgeText}</Text>
                   </View>
                 </View>
                 <Text style={styles.syncWarningBody}>{syncWarningMessage}</Text>
+              </GlassCard>
+            ) : null}
+
+            {queuedGuardedEntries.length > 0 ? (
+              <GlassCard
+                style={styles.syncWarningCard}
+                accessible
+                accessibilityRole="summary"
+                accessibilityLabel={`Guarded offline queue with ${queuedGuardedEntries.length} operation${queuedGuardedEntries.length === 1 ? "" : "s"}.`}
+                accessibilityHint="Shows guarded edits and deletes with current sync status."
+              >
+                <Text style={styles.syncWarningTitle}>Guarded queue status</Text>
+                <View style={styles.transactionList}>
+                  {queuedGuardedEntries.slice(0, 4).map((entry) => {
+                    const syncPresentation = getSyncStatusPresentation(entry.status);
+
+                    return (
+                      <View key={entry.id} style={styles.transactionRow}>
+                        <View style={styles.transactionRowHeader}>
+                          <Text style={styles.transactionRowTitle}>{entry.symbol} • {entry.actionType === "transaction.delete" ? "Delete" : "Edit"}</Text>
+                          {syncPresentation ? (
+                            <View style={[styles.transactionSyncBadge, getTransactionSyncBadgeStyle(syncPresentation.tone)]}>
+                              <Text style={[styles.transactionSyncBadgeText, getTransactionSyncBadgeTextStyle(syncPresentation.tone)]}>{syncPresentation.label}</Text>
+                            </View>
+                          ) : null}
+                        </View>
+                        <Text style={styles.transactionRowDetail}>{entry.riskNote}</Text>
+                      </View>
+                    );
+                  })}
+                </View>
               </GlassCard>
             ) : null}
 
@@ -626,12 +668,17 @@ export default function DashboardScreen() {
                 ) : (
                   transactions.map((transaction) => (
                     <View key={transaction.id} style={styles.transactionRow}>
+                      {(() => {
+                        const syncPresentation = getSyncStatusPresentation(transaction.syncStatus);
+
+                        return (
+                          <>
                       <View style={styles.transactionRowMeta}>
                         <View style={styles.transactionRowHeader}>
                           <Text style={styles.transactionRowTitle}>{transaction.symbol} • {transaction.tradeDate}</Text>
-                          {transaction.syncStatus === "pending" ? (
-                            <View style={styles.transactionSyncBadge}>
-                              <Text style={styles.transactionSyncBadgeText}>Pending sync</Text>
+                          {syncPresentation ? (
+                            <View style={[styles.transactionSyncBadge, getTransactionSyncBadgeStyle(syncPresentation.tone)]}>
+                              <Text style={[styles.transactionSyncBadgeText, getTransactionSyncBadgeTextStyle(syncPresentation.tone)]}>{syncPresentation.label}</Text>
                             </View>
                           ) : null}
                         </View>
@@ -663,6 +710,9 @@ export default function DashboardScreen() {
                           <Text style={styles.inlineDangerActionText}>Delete</Text>
                         </Pressable>
                       </View>
+                          </>
+                        );
+                      })()}
                     </View>
                   ))
                 )}
@@ -885,12 +935,17 @@ export default function DashboardScreen() {
                 ) : (
                   sellTransactions.map((transaction) => (
                     <View key={transaction.id} style={styles.transactionRow}>
+                      {(() => {
+                        const syncPresentation = getSyncStatusPresentation(transaction.syncStatus);
+
+                        return (
+                          <>
                       <View style={styles.transactionRowMeta}>
                         <View style={styles.transactionRowHeader}>
                           <Text style={styles.transactionRowTitle}>{transaction.symbol} • {transaction.tradeDate}</Text>
-                          {transaction.syncStatus === "pending" ? (
-                            <View style={styles.transactionSyncBadge}>
-                              <Text style={styles.transactionSyncBadgeText}>Pending sync</Text>
+                          {syncPresentation ? (
+                            <View style={[styles.transactionSyncBadge, getTransactionSyncBadgeStyle(syncPresentation.tone)]}>
+                              <Text style={[styles.transactionSyncBadgeText, getTransactionSyncBadgeTextStyle(syncPresentation.tone)]}>{syncPresentation.label}</Text>
                             </View>
                           ) : null}
                         </View>
@@ -898,6 +953,9 @@ export default function DashboardScreen() {
                           Qty {transaction.quantity.toFixed(4)} • Proceeds ${transaction.proceeds.toFixed(2)} • Realized {formatTrendLabel(transaction.realizedGainLoss)} {formatCurrencySigned(transaction.realizedGainLoss)}
                         </Text>
                       </View>
+                          </>
+                        );
+                      })()}
                     </View>
                   ))
                 )}
@@ -1029,6 +1087,58 @@ function formatTrendLabel(value: number) {
   }
 
   return "Flat";
+}
+
+function getSyncStatusPresentation(status?: "synced" | "pending" | "syncing" | "success" | "failed") {
+  if (!status || status === "synced") {
+    return null;
+  }
+
+  if (status === "pending") {
+    return { label: "Pending sync", tone: "pending" as const };
+  }
+
+  if (status === "syncing") {
+    return { label: "Syncing", tone: "syncing" as const };
+  }
+
+  if (status === "failed") {
+    return { label: "Sync failed", tone: "failed" as const };
+  }
+
+  return { label: "Synced", tone: "success" as const };
+}
+
+function getTransactionSyncBadgeStyle(tone: "pending" | "syncing" | "failed" | "success") {
+  if (tone === "failed") {
+    return styles.transactionSyncBadgeFailed;
+  }
+
+  if (tone === "success") {
+    return styles.transactionSyncBadgeSuccess;
+  }
+
+  if (tone === "syncing") {
+    return styles.transactionSyncBadgeSyncing;
+  }
+
+  return styles.transactionSyncBadgePending;
+}
+
+function getTransactionSyncBadgeTextStyle(tone: "pending" | "syncing" | "failed" | "success") {
+  if (tone === "failed") {
+    return styles.transactionSyncBadgeTextFailed;
+  }
+
+  if (tone === "success") {
+    return styles.transactionSyncBadgeTextSuccess;
+  }
+
+  if (tone === "syncing") {
+    return styles.transactionSyncBadgeTextSyncing;
+  }
+
+  return styles.transactionSyncBadgeTextPending;
 }
 
 function getRefreshStatusMessage({
@@ -1616,13 +1726,40 @@ const styles = StyleSheet.create({
     minHeight: touchTargets.minimum,
     borderRadius: radius.pill,
     paddingHorizontal: spacing.sm,
-    backgroundColor: colors.chartGlow,
+    borderWidth: 1,
     alignItems: "center",
     justifyContent: "center"
   },
+  transactionSyncBadgePending: {
+    backgroundColor: colors.chartGlow,
+    borderColor: colors.primaryAction
+  },
+  transactionSyncBadgeSyncing: {
+    backgroundColor: colors.surfaceElevated,
+    borderColor: colors.textSubtle
+  },
+  transactionSyncBadgeSuccess: {
+    backgroundColor: "rgba(124, 255, 138, 0.16)",
+    borderColor: colors.gain
+  },
+  transactionSyncBadgeFailed: {
+    backgroundColor: "rgba(255, 107, 122, 0.16)",
+    borderColor: colors.loss
+  },
   transactionSyncBadgeText: {
-    color: colors.text,
     ...typography.label
+  },
+  transactionSyncBadgeTextPending: {
+    color: colors.text
+  },
+  transactionSyncBadgeTextSyncing: {
+    color: colors.textMuted
+  },
+  transactionSyncBadgeTextSuccess: {
+    color: colors.gainText
+  },
+  transactionSyncBadgeTextFailed: {
+    color: colors.lossText
   },
   transactionRowDetail: {
     color: colors.textMuted,

@@ -35,3 +35,5 @@ US-032 | done | 2026-04-14 20:44:49 | Completed successfully
 US-033 | done | 2026-04-14 20:46:57 | Completed successfully
 US-034 | done | 2026-04-14 20:47:40 | Completed successfully
 US-035 | done | 2026-04-14 20:50:49 | Completed successfully
+US-036 | done | 2026-04-14 20:51:37 | Completed successfully
+US-037 | done | 2026-04-14 20:57:25 | Completed successfully
