@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { Screen } from "@/src/components/screen";
 import { GlassCard } from "@/src/components/glass-card";
@@ -7,6 +7,7 @@ import { MoneyText } from "@/src/components/money-text";
 import { usePortfolioStore } from "@/src/state/use-portfolio-store";
 import { colors, radius, spacing, touchTargets, typography } from "@/src/theme/design-tokens";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
+import Svg, { Circle, Path } from "react-native-svg";
 
 import { breakpoints } from "@/src/theme/design-tokens";
 import { useReducedMotion } from "@/src/hooks/use-reduced-motion";
@@ -47,6 +48,7 @@ export default function DashboardScreen() {
   const isTablet = width >= breakpoints.tablet;
   const isExpanded = width >= breakpoints.expanded;
   const selectedAssetClassSummary = assetClassSummaries.find((summary) => summary.key === selectedAssetClass) ?? assetClassSummaries[0];
+  const allocationSegments = useMemo(() => createAllocationSegments(assetClassSummaries, selectedAssetClass), [assetClassSummaries, selectedAssetClass]);
   const freshnessLabel = lastUpdatedAt ? formatRefreshTime(lastUpdatedAt) : "No refresh completed yet";
   const refreshStatusMessage = getRefreshStatusMessage({
     isRefreshing,
@@ -409,22 +411,68 @@ export default function DashboardScreen() {
 
             <GlassCard
               accessible
-              accessibilityRole="image"
-              accessibilityLabel="Allocation preview chart showing relative weight across core holdings."
-              accessibilityHint="Visual allocation chart with stable order for screen readers."
+              accessibilityRole="summary"
+              accessibilityLabel={`Allocation pie chart. Selected class ${selectedAssetClassSummary.label} at ${selectedAssetClassSummary.allocation.toFixed(1)} percent.`}
+              accessibilityHint="Tap a pie segment or legend row to highlight an asset class with text and shape cues."
             >
-              <Text style={styles.chartTitle}>Allocation preview</Text>
-              <View style={styles.chartList}>
-                {holdings.map((holding) => (
-                  <View key={holding.symbol} style={styles.chartRow} accessible accessibilityLabel={`${holding.symbol} allocation ${holding.allocation.toFixed(1)} percent`}>
-                    <Text style={styles.chartLabel}>{holding.symbol}</Text>
-                    <View style={styles.chartTrack}>
-                      <View style={[styles.chartFill, { width: `${holding.allocation}%` }]} />
-                    </View>
-                    <Text style={styles.chartValue}>{holding.allocation.toFixed(1)}%</Text>
+              <Text style={styles.chartTitle}>Allocation pie and legend</Text>
+
+              <View style={styles.pieLayout}>
+                <View style={styles.pieWrap}>
+                  <Svg width={220} height={220} viewBox="0 0 220 220" accessible accessibilityRole="image" accessibilityLabel="Interactive allocation pie chart.">
+                    <Circle cx={110} cy={110} r={70} fill={colors.surfaceMuted} />
+                    {allocationSegments.map((segment) => {
+                      const path = describePieWedgePath(110, 110, segment.isSelected ? 92 : 84, segment.startAngle, segment.endAngle);
+
+                      return (
+                        <Path
+                          key={segment.key}
+                          d={path}
+                          fill={segment.color}
+                          stroke={segment.isSelected ? colors.text : colors.surfaceElevated}
+                          strokeWidth={segment.isSelected ? 4 : 2}
+                          onPress={() => setSelectedAssetClass(segment.key)}
+                          accessible
+                          accessibilityRole="button"
+                          accessibilityLabel={`${segment.label} ${segment.allocation.toFixed(1)} percent${segment.isSelected ? ", selected" : ""}`}
+                          accessibilityHint="Highlights this asset class in the legend and summary block."
+                        />
+                      );
+                    })}
+                    <Circle cx={110} cy={110} r={45} fill={colors.surfaceElevated} />
+                  </Svg>
+                  <View style={styles.pieCenterLabel} pointerEvents="none">
+                    <Text style={styles.pieCenterTitle}>Selected</Text>
+                    <Text style={styles.pieCenterValue}>{selectedAssetClassSummary.label}</Text>
+                    <Text style={styles.pieCenterPercent}>{selectedAssetClassSummary.allocation.toFixed(1)}%</Text>
                   </View>
-                ))}
+                </View>
+
+                <View style={styles.legendList}>
+                  {allocationSegments.map((segment) => (
+                    <Pressable
+                      key={segment.key}
+                      onPress={() => setSelectedAssetClass(segment.key)}
+                      style={({ pressed }) => [styles.legendRow, segment.isSelected && styles.legendRowSelected, pressed && styles.legendRowPressed]}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: segment.isSelected }}
+                      accessibilityLabel={`${segment.label} ${segment.allocation.toFixed(1)} percent${segment.isSelected ? ", selected" : ""}`}
+                      accessibilityHint="Highlights this asset class in the pie chart and summary block."
+                    >
+                      <View style={styles.legendMainRow}>
+                        <View style={[styles.legendSwatch, { backgroundColor: segment.color }]} />
+                        <Text style={styles.legendLabel}>{segment.label}</Text>
+                        {segment.isSelected ? <Text style={styles.legendSelectedCue}>Selected •</Text> : <Text style={styles.legendSelectedPlaceholder}>•</Text>}
+                      </View>
+                      <Text style={styles.legendValue}>{segment.allocation.toFixed(1)}%</Text>
+                    </Pressable>
+                  ))}
+                </View>
               </View>
+
+              <Text style={styles.chartFeedback} accessibilityRole="status" accessibilityLiveRegion="polite">
+                Highlighted class: {selectedAssetClassSummary.label}. Cue: outlined segment, selected badge text, and row emphasis.
+              </Text>
             </GlassCard>
 
             <GlassCard style={styles.transactionCard} accessible accessibilityRole="summary" accessibilityLabel="Buy transaction form" accessibilityHint="Enter quantity, invested amount, date, and fees to save a buy transaction.">
@@ -958,6 +1006,64 @@ function formatCurrencyValue(value: number) {
   return `$${value.toLocaleString(undefined, { minimumFractionDigits: 2 })}`;
 }
 
+type AllocationSegment = {
+  key: "equities" | "etfs" | "cash";
+  label: string;
+  allocation: number;
+  startAngle: number;
+  endAngle: number;
+  color: string;
+  isSelected: boolean;
+};
+
+function createAllocationSegments(
+  summaries: Array<{ key: "all" | "equities" | "etfs" | "cash"; label: string; allocation: number }>,
+  selectedKey: "all" | "equities" | "etfs" | "cash"
+): AllocationSegment[] {
+  const colorByKey: Record<"equities" | "etfs" | "cash", string> = {
+    equities: "#67D4FF",
+    etfs: "#C8FF2E",
+    cash: "#F99A4A"
+  };
+
+  const baseSummaries = summaries.filter((summary): summary is { key: "equities" | "etfs" | "cash"; label: string; allocation: number } => summary.key !== "all");
+  let runningAngle = -90;
+
+  return baseSummaries.map((summary) => {
+    const sweep = (summary.allocation / 100) * 360;
+    const segment: AllocationSegment = {
+      key: summary.key,
+      label: summary.label,
+      allocation: summary.allocation,
+      startAngle: runningAngle,
+      endAngle: runningAngle + sweep,
+      color: colorByKey[summary.key],
+      isSelected: selectedKey === summary.key
+    };
+
+    runningAngle += sweep;
+
+    return segment;
+  });
+}
+
+function polarToCartesian(cx: number, cy: number, radius: number, angleDeg: number) {
+  const radians = (Math.PI / 180) * angleDeg;
+
+  return {
+    x: cx + radius * Math.cos(radians),
+    y: cy + radius * Math.sin(radians)
+  };
+}
+
+function describePieWedgePath(cx: number, cy: number, radius: number, startAngle: number, endAngle: number) {
+  const start = polarToCartesian(cx, cy, radius, startAngle);
+  const end = polarToCartesian(cx, cy, radius, endAngle);
+  const largeArc = endAngle - startAngle > 180 ? 1 : 0;
+
+  return `M ${cx} ${cy} L ${start.x} ${start.y} A ${radius} ${radius} 0 ${largeArc} 1 ${end.x} ${end.y} Z`;
+}
+
 const styles = StyleSheet.create({
   rootGrid: {
     flex: 1
@@ -1464,36 +1570,86 @@ const styles = StyleSheet.create({
     marginBottom: spacing.md,
     ...typography.section
   },
-  chartList: {
+  pieLayout: {
+    gap: spacing.lg
+  },
+  pieWrap: {
+    alignSelf: "center",
+    width: 220,
+    height: 220,
+    justifyContent: "center",
+    alignItems: "center"
+  },
+  pieCenterLabel: {
+    position: "absolute",
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  pieCenterTitle: {
+    color: colors.textMuted,
+    ...typography.label
+  },
+  pieCenterValue: {
+    color: colors.text,
+    ...typography.section
+  },
+  pieCenterPercent: {
+    color: colors.primaryAction,
+    ...typography.valueSmall
+  },
+  legendList: {
     gap: spacing.sm
   },
-  chartRow: {
+  legendRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: spacing.md,
+    minHeight: touchTargets.minimum,
+    borderRadius: radius.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    borderWidth: 1,
+    borderColor: colors.divider,
+    backgroundColor: colors.surfaceMuted
+  },
+  legendRowSelected: {
+    borderColor: colors.primaryAction,
+    backgroundColor: colors.surfaceElevated
+  },
+  legendRowPressed: {
+    transform: [{ scale: 0.99 }]
+  },
+  legendMainRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: spacing.sm,
-    minHeight: touchTargets.minimum
+    flex: 1
   },
-  chartLabel: {
+  legendSwatch: {
+    width: 12,
+    height: 12,
+    borderRadius: radius.pill
+  },
+  legendLabel: {
     color: colors.text,
-    width: 42,
     ...typography.label
   },
-  chartTrack: {
-    flex: 1,
-    height: 10,
-    borderRadius: radius.pill,
-    backgroundColor: colors.surfaceMuted,
-    overflow: "hidden"
+  legendSelectedCue: {
+    color: colors.primaryAction,
+    ...typography.label
   },
-  chartFill: {
-    height: "100%",
-    borderRadius: radius.pill,
-    backgroundColor: colors.primaryAction
+  legendSelectedPlaceholder: {
+    color: colors.textSubtle,
+    ...typography.label
   },
-  chartValue: {
+  legendValue: {
     color: colors.textMuted,
-    width: 52,
-    textAlign: "right",
     ...typography.valueSmall
+  },
+  chartFeedback: {
+    marginTop: spacing.md,
+    color: colors.textMuted,
+    ...typography.body
   }
 });
