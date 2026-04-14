@@ -1,11 +1,26 @@
 import { Screen } from "@/src/components/screen";
 import { GlassCard } from "@/src/components/glass-card";
+import { ActivitySkeleton } from "@/src/components/loading-states";
 import { usePortfolioStore } from "@/src/state/use-portfolio-store";
-import { colors, radius, spacing, typography } from "@/src/theme/design-tokens";
-import { ScrollView, StyleSheet, Text, View } from "react-native";
+import { colors, radius, spacing, touchTargets, typography } from "@/src/theme/design-tokens";
+import { ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
+
+import { breakpoints } from "@/src/theme/design-tokens";
 
 export default function ActivityScreen() {
   const activities = usePortfolioStore((state) => state.activities);
+  const isLoading = usePortfolioStore((state) => state.isLoading);
+  const { width } = useWindowDimensions();
+  const isTablet = width >= breakpoints.tablet;
+  const isExpanded = width >= breakpoints.expanded;
+
+  if (isLoading) {
+    return (
+      <Screen eyebrow="Activity" title="Recent events" subtitle="A baseline feed for trades, sync events, and portfolio milestones.">
+        <ActivitySkeleton />
+      </Screen>
+    );
+  }
 
   return (
     <Screen
@@ -13,9 +28,16 @@ export default function ActivityScreen() {
       title="Recent events"
       subtitle="A baseline feed for trades, sync events, and portfolio milestones."
     >
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <ScrollView contentContainerStyle={[styles.content, isExpanded && styles.contentExpanded]} showsVerticalScrollIndicator={false}>
         {activities.map((activity) => (
-          <GlassCard key={activity.id} style={styles.card}>
+          <GlassCard
+            key={activity.id}
+            style={[styles.card, isTablet && styles.cardTablet]}
+            accessible
+            accessibilityRole="summary"
+            accessibilityLabel={`${activity.title}. ${activity.detail}. ${activity.timestamp}.`}
+            accessibilityHint="Activity feed item with current portfolio event details."
+          >
             <View style={styles.row}>
               <View style={styles.dot} />
               <View style={styles.textBlock}>
@@ -36,9 +58,15 @@ const styles = StyleSheet.create({
     gap: spacing.md,
     paddingBottom: spacing.xxl
   },
+  contentExpanded: {
+    paddingBottom: spacing.xxxl
+  },
   card: {
     borderRadius: radius.lg,
     backgroundColor: colors.surface
+  },
+  cardTablet: {
+    padding: spacing.xl
   },
   row: {
     flexDirection: "row",
@@ -66,6 +94,7 @@ const styles = StyleSheet.create({
   },
   timestamp: {
     color: colors.textMuted,
-    ...typography.valueSmall
+    ...typography.valueSmall,
+    minHeight: touchTargets.minimum
   }
 });

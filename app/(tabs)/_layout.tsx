@@ -2,7 +2,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { Tabs } from "expo-router";
 import { ComponentProps } from "react";
 
-import { colors, spacing, typography } from "@/src/theme/design-tokens";
+import { colors, spacing, touchTargets, typography } from "@/src/theme/design-tokens";
 
 type IconName = ComponentProps<typeof Ionicons>["name"];
 
@@ -23,6 +23,10 @@ export default function TabsLayout() {
           height: 66,
           paddingTop: spacing.sm,
           paddingBottom: spacing.sm
+        },
+        tabBarItemStyle: {
+          minHeight: touchTargets.comfortable,
+          paddingVertical: spacing.xs
         },
         tabBarLabelStyle: {
           color: colors.textMuted,

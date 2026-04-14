@@ -31,6 +31,16 @@ export const spacing = {
   xxxl: 32
 } as const;
 
+export const breakpoints = {
+  tablet: 768,
+  expanded: 1024
+} as const;
+
+export const touchTargets = {
+  minimum: 44,
+  comfortable: 48
+} as const;
+
 export const radius = {
   sm: 14,
   md: 18,
@@ -107,6 +117,12 @@ export const elevation = {
     shadowOffset: { width: 0, height: 8 },
     elevation: 4
   }
+} as const;
+
+export const motion = {
+  fast: 120,
+  medium: 180,
+  slow: 240
 } as const;
 
 export const surfaces = {

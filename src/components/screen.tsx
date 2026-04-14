@@ -1,8 +1,8 @@
 import { ReactNode } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
-import { colors, spacing, surfaces, typography } from "@/src/theme/design-tokens";
+import { colors, spacing, surfaces, typography, breakpoints } from "@/src/theme/design-tokens";
 
 type ScreenProps = {
   eyebrow: string;
@@ -12,16 +12,21 @@ type ScreenProps = {
 };
 
 export function Screen({ eyebrow, title, subtitle, children }: ScreenProps) {
+  const { width } = useWindowDimensions();
+  const contentWidth = width >= breakpoints.expanded ? 1100 : width >= breakpoints.tablet ? 840 : undefined;
+
   return (
     <SafeAreaView style={styles.safeArea} edges={["top", "left", "right"]}>
       <View style={styles.container}>
-        <View style={styles.header}>
+        <View style={[styles.inner, contentWidth ? { maxWidth: contentWidth } : undefined]}>
+          <View style={styles.header}>
           <Text style={styles.eyebrow}>{eyebrow}</Text>
           <Text style={styles.title}>{title}</Text>
           <Text style={styles.subtitle}>{subtitle}</Text>
-        </View>
+          </View>
 
-        <View style={styles.content}>{children}</View>
+          <View style={styles.content}>{children}</View>
+        </View>
       </View>
     </SafeAreaView>
   );
@@ -34,8 +39,13 @@ const styles = StyleSheet.create({
   },
   container: {
     flex: 1,
+    alignItems: "center",
     paddingHorizontal: spacing.xl,
     paddingTop: spacing.md
+  },
+  inner: {
+    flex: 1,
+    width: "100%"
   },
   header: {
     marginBottom: spacing.xl
