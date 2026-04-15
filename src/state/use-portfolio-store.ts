@@ -119,6 +119,22 @@ type RestoreIntegrityReport = {
 	auditRecordsValidated: number;
 };
 
+type HybridConflictOutcome = {
+	conflictDetected: boolean;
+	metadataPolicy: "lww";
+	financialPolicy: "append-only";
+	metadataWinner: "local" | "remote";
+	localFinancialEvents: number;
+	remoteFinancialEvents: number;
+	resolvedFinancialEvents: number;
+	summary: string;
+};
+
+type HybridConflictResolutionResult = {
+	resolvedSnapshot: PersistedAccountSnapshot;
+	outcome: HybridConflictOutcome;
+};
+
 function normalizeAccountId(value: string) {
 	return value.trim().toLowerCase().replace(/[^a-z0-9_-]/g, "-");
 }
@@ -637,6 +653,202 @@ function buildRestoreSnapshotFromGoogleDriveBackup({
 		},
 		selectedAssetClass
 	);
+}
+
+function toTimestamp(value: string | null | undefined) {
+	if (!value) {
+		return 0;
+	}
+
+	const parsed = new Date(value).getTime();
+	return Number.isNaN(parsed) ? 0 : parsed;
+}
+
+function getTransactionSyncWeight(status?: TransactionSyncStatus) {
+	switch (status) {
+		case "success":
+			return 4;
+		case "syncing":
+			return 3;
+		case "pending":
+			return 2;
+		case "failed":
+			return 1;
+		default:
+			return 0;
+	}
+}
+
+function getGuardedSyncWeight(status?: GuardedOfflineQueueStatus) {
+	switch (status) {
+		case "success":
+			return 4;
+		case "syncing":
+			return 3;
+		case "pending":
+			return 2;
+		case "failed":
+			return 1;
+		default:
+			return 0;
+	}
+}
+
+function mergeAppendOnlyFinancialEvents({
+	localSnapshot,
+	remoteSnapshot
+}: {
+	localSnapshot: PersistedAccountSnapshot;
+	remoteSnapshot: PersistedAccountSnapshot;
+}) {
+	const transactionsById = new Map<string, BuyTransactionRecord>();
+
+	for (const transaction of [...remoteSnapshot.transactions, ...localSnapshot.transactions]) {
+		const existing = transactionsById.get(transaction.id);
+
+		if (!existing || getTransactionSyncWeight(transaction.syncStatus) >= getTransactionSyncWeight(existing.syncStatus)) {
+			transactionsById.set(transaction.id, transaction);
+		}
+	}
+
+	const sellTransactionsById = new Map<string, SellTransactionRecord>();
+
+	for (const transaction of [...remoteSnapshot.sellTransactions, ...localSnapshot.sellTransactions]) {
+		const existing = sellTransactionsById.get(transaction.id);
+
+		if (!existing || getTransactionSyncWeight(transaction.syncStatus) >= getTransactionSyncWeight(existing.syncStatus)) {
+			sellTransactionsById.set(transaction.id, transaction);
+		}
+	}
+
+	const guardedQueueById = new Map<string, GuardedOfflineQueueEntry>();
+
+	for (const entry of [...remoteSnapshot.guardedOfflineQueue, ...localSnapshot.guardedOfflineQueue]) {
+		const existing = guardedQueueById.get(entry.id);
+
+		if (!existing || getGuardedSyncWeight(entry.status) >= getGuardedSyncWeight(existing.status)) {
+			guardedQueueById.set(entry.id, entry);
+		}
+	}
+
+	const auditRecordsById = new Map<string, TransactionAuditRecord>();
+
+	for (const record of [...remoteSnapshot.auditRecords, ...localSnapshot.auditRecords]) {
+		if (!auditRecordsById.has(record.id)) {
+			auditRecordsById.set(record.id, record);
+		}
+	}
+
+	const mergedTransactions = [...transactionsById.values()].sort(
+		(left, right) => toTimestamp(left.createdAt) - toTimestamp(right.createdAt)
+	);
+	const mergedSellTransactions = [...sellTransactionsById.values()].sort(
+		(left, right) => toTimestamp(left.createdAt) - toTimestamp(right.createdAt)
+	);
+	const mergedGuardedQueue = [...guardedQueueById.values()].sort(
+		(left, right) => toTimestamp(left.createdAt) - toTimestamp(right.createdAt)
+	);
+	const mergedAuditRecords = [...auditRecordsById.values()].sort(
+		(left, right) => toTimestamp(right.timestamp) - toTimestamp(left.timestamp)
+	);
+
+	return {
+		mergedTransactions,
+		mergedSellTransactions,
+		mergedGuardedQueue,
+		mergedAuditRecords
+	};
+}
+
+function resolveHybridConflictSnapshots({
+	localSnapshot,
+	remoteSnapshot
+}: {
+	localSnapshot: PersistedAccountSnapshot;
+	remoteSnapshot: PersistedAccountSnapshot;
+}): HybridConflictResolutionResult {
+	const localTs = toTimestamp(localSnapshot.lastUpdatedAt);
+	const remoteTs = toTimestamp(remoteSnapshot.lastUpdatedAt);
+	const metadataWinner = localTs >= remoteTs ? "local" : "remote";
+	const lwwSnapshot = metadataWinner === "local" ? localSnapshot : remoteSnapshot;
+
+	const {
+		mergedTransactions,
+		mergedSellTransactions,
+		mergedGuardedQueue,
+		mergedAuditRecords
+	} = mergeAppendOnlyFinancialEvents({
+		localSnapshot,
+		remoteSnapshot
+	});
+
+	const localFinancialEvents =
+		localSnapshot.transactions.length +
+		localSnapshot.sellTransactions.length +
+		localSnapshot.guardedOfflineQueue.length +
+		localSnapshot.auditRecords.length;
+	const remoteFinancialEvents =
+		remoteSnapshot.transactions.length +
+		remoteSnapshot.sellTransactions.length +
+		remoteSnapshot.guardedOfflineQueue.length +
+		remoteSnapshot.auditRecords.length;
+	const resolvedFinancialEvents =
+		mergedTransactions.length +
+		mergedSellTransactions.length +
+		mergedGuardedQueue.length +
+		mergedAuditRecords.length;
+
+	const conflictDetected =
+		localFinancialEvents !== remoteFinancialEvents ||
+		localSnapshot.lastUpdatedAt !== remoteSnapshot.lastUpdatedAt;
+
+	const reconciledSnapshot = recomputeFromTransactions({
+		startingHoldings: createValuationBaselineHoldings(lwwSnapshot.holdings as PricingAwareHolding[]),
+		transactions: mergedTransactions,
+		sellTransactions: mergedSellTransactions
+	});
+	const realizedTotals = deriveRealizedTotalsFromSellTransactions(mergedSellTransactions);
+	const canonicalPerformance = deriveCanonicalPerformanceSummary({
+		holdings: reconciledSnapshot.holdings as PricingAwareHolding[],
+		realizedGainLoss: realizedTotals.realizedGainLoss,
+		realizedCostBasis: realizedTotals.realizedCostBasis,
+		realizedGainLossBySymbol: realizedTotals.realizedGainLossBySymbol
+	});
+
+	const resolvedSnapshot = normalizePersistedAccountSnapshot(
+		{
+			...lwwSnapshot,
+			...reconciledSnapshot,
+			...canonicalPerformance,
+			realizedGainLoss: realizedTotals.realizedGainLoss,
+			realizedCostBasis: realizedTotals.realizedCostBasis,
+			realizedGainLossPercent: realizedTotals.realizedGainLossPercent,
+			realizedGainLossBySymbol: realizedTotals.realizedGainLossBySymbol,
+			transactions: mergedTransactions,
+			sellTransactions: mergedSellTransactions,
+			guardedOfflineQueue: mergedGuardedQueue,
+			auditRecords: mergedAuditRecords,
+			pendingSyncCount: countPendingSyncItems(mergedTransactions, mergedSellTransactions, mergedGuardedQueue),
+			lastUpdatedAt: metadataWinner === "local" ? localSnapshot.lastUpdatedAt : remoteSnapshot.lastUpdatedAt
+		},
+		lwwSnapshot.selectedAssetClass
+	);
+
+	const outcome: HybridConflictOutcome = {
+		conflictDetected,
+		metadataPolicy: "lww",
+		financialPolicy: "append-only",
+		metadataWinner,
+		localFinancialEvents,
+		remoteFinancialEvents,
+		resolvedFinancialEvents,
+		summary: `Conflict policy applied: LWW metadata (${metadataWinner}) + append-only financial reconciliation (${resolvedFinancialEvents} merged events).`
+	};
+
+	return {
+		resolvedSnapshot,
+		outcome
+	};
 }
 
 function verifyRestoreSnapshotIntegrity(snapshot: PersistedAccountSnapshot): RestoreIntegrityReport {
@@ -1659,19 +1871,27 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 			}
 
 			const localArtifacts = await loadPersistedAccountSnapshot(currentState.authSession.accountId);
-			const googleDriveBackup = localArtifacts
-				? null
-				: await readGoogleDriveBackup({
-					accountId: currentState.authSession.accountId
-				});
-			const artifacts = localArtifacts
-				? localArtifacts
-				: googleDriveBackup
-					? buildRestoreSnapshotFromGoogleDriveBackup({
-						backup: googleDriveBackup,
-						selectedAssetClass: currentState.selectedAssetClass
+			const googleDriveBackup = await readGoogleDriveBackup({
+				accountId: currentState.authSession.accountId
+			});
+			const googleDriveSnapshot = googleDriveBackup
+				? buildRestoreSnapshotFromGoogleDriveBackup({
+					backup: googleDriveBackup,
+					selectedAssetClass: currentState.selectedAssetClass
+				})
+				: null;
+
+			const hybridResolution =
+				localArtifacts && googleDriveSnapshot
+					? resolveHybridConflictSnapshots({
+						localSnapshot: localArtifacts,
+						remoteSnapshot: googleDriveSnapshot
 					})
 					: null;
+
+			const artifacts = hybridResolution
+				? hybridResolution.resolvedSnapshot
+				: localArtifacts ?? googleDriveSnapshot;
 
 			if (!artifacts || !hasAuthenticatedSession(currentState.authSession)) {
 				set({
@@ -1702,7 +1922,12 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 			}
 
 			const restoredAt = new Date();
-			const restoreSource = localArtifacts ? "device storage" : "Google Drive backup";
+			const restoreSource = hybridResolution
+				? "hybrid local+Google Drive reconciliation"
+				: localArtifacts
+					? "device storage"
+					: "Google Drive backup";
+			const conflictOutcome = hybridResolution?.outcome ?? null;
 
 			set((state) => ({
 				...artifacts,
@@ -1715,6 +1940,14 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 				sessionGuardMessage: null,
 				refreshError: null,
 				activities: [
+					...(conflictOutcome?.conflictDetected
+						? [{
+							id: `activity-${restoredAt.getTime()}-conflict-resolution`,
+							title: "Hybrid sync conflict resolved",
+							detail: `${conflictOutcome.summary} Local events: ${conflictOutcome.localFinancialEvents}, remote events: ${conflictOutcome.remoteFinancialEvents}.`,
+							timestamp: formatRelativeTimestamp(restoredAt)
+						}]
+						: []),
 					{
 						id: `activity-${restoredAt.getTime()}-sync-restore`,
 						title: "Device restore verified and completed",
@@ -1722,7 +1955,10 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 						timestamp: formatRelativeTimestamp(restoredAt)
 					},
 					...state.activities
-				]
+				],
+				pricingStatusMessage: conflictOutcome?.conflictDetected
+					? conflictOutcome.summary
+					: state.pricingStatusMessage
 			}));
 
 			const refreshedState = get();
