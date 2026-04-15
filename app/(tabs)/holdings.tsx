@@ -2,6 +2,7 @@ import { Screen } from "@/src/components/screen";
 import { GlassCard } from "@/src/components/glass-card";
 import { HoldingsSkeleton } from "@/src/components/loading-states";
 import { MoneyText } from "@/src/components/money-text";
+import { TrustStrip } from "@/src/components/trust-strip";
 import { usePortfolioStore } from "@/src/state/use-portfolio-store";
 import { colors, radius, spacing, touchTargets, typography } from "@/src/theme/design-tokens";
 import { useMemo, useState } from "react";
@@ -72,6 +73,7 @@ export default function HoldingsScreen() {
       subtitle="A starter view for tracking allocations, cost basis, and live valuation."
     >
       <ScrollView contentContainerStyle={[styles.content, isExpanded && styles.contentExpanded]} showsVerticalScrollIndicator={false}>
+        <TrustStrip />
         <GlassCard style={styles.intervalCard} accessible accessibilityRole="tablist" accessibilityLabel="Chart interval selector" accessibilityHint="Choose a historical window for asset value and allocation drift.">
           <Text style={styles.intervalTitle}>Historical interval</Text>
           <View style={styles.intervalTabs}>

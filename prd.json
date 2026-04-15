@@ -718,6 +718,28 @@
                                                        "Changes are committed with a descriptive message"
                                                    ],
                             "priority":  67
+                        },
+                        {
+                            "id":  "US-068",
+                            "title":  "Phase 1: Refine Dashboard Spacing Currency and Warning Presentation",
+                            "description":  "Polish the dashboard hero by increasing spacing between the profit amount and percentage badge, switching the primary valuation display to VND with a trailing muted currency symbol, and moving blocked refresh warnings into a popup dialog instead of inline duplicate text.",
+                            "acceptanceCriteria":  [
+                                                       "The profit amount and percentage gain badge have visibly more space between them for a more breathable layout",
+                                                       "The primary total asset value is displayed using VND formatting with the currency symbol shown after the number",
+                                                       "The trailing VND currency symbol uses a muted grey tone while the numeric value remains visually prominent",
+                                                       "When refresh is blocked by authentication or offline state, the warning is shown in a popup or modal instead of repeated inline messages on the card"
+                                                   ],
+                            "priority":  68
+                        },
+                        {
+                            "id":  "US-069",
+                            "title":  "Git Commit: Refine Dashboard Spacing Currency and Warning Presentation",
+                            "description":  "Stage all changes and commit to git with message: \u0027feat: polish dashboard spacing vnd display and refresh warning modal\u0027",
+                            "acceptanceCriteria":  [
+                                                       "All changes are staged",
+                                                       "Changes are committed with a descriptive message"
+                                                   ],
+                            "priority":  69
                         }
                     ]
 }

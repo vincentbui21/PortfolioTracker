@@ -2,7 +2,6 @@ import { ReactNode } from "react";
 import { StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
-import { TrustStrip } from "@/src/components/trust-strip";
 import { colors, spacing, surfaces, typography, breakpoints } from "@/src/theme/design-tokens";
 
 type ScreenProps = {
@@ -21,7 +20,6 @@ export function Screen({ eyebrow, title, subtitle, children, showHeader = true }
     <SafeAreaView style={styles.safeArea} edges={["top", "left", "right"]}>
       <View style={styles.container}>
         <View style={[styles.inner, contentWidth ? { maxWidth: contentWidth } : undefined]}>
-          <TrustStrip />
           {showHeader ? (
             <View style={styles.header}>
               <Text style={styles.eyebrow}>{eyebrow}</Text>

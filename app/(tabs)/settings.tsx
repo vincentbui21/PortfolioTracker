@@ -3,6 +3,7 @@ import { Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDime
 
 import { Screen } from "@/src/components/screen";
 import { GlassCard } from "@/src/components/glass-card";
+import { TrustStrip } from "@/src/components/trust-strip";
 import { usePortfolioStore } from "@/src/state/use-portfolio-store";
 import { breakpoints, colors, radius, spacing, touchTargets, typography } from "@/src/theme/design-tokens";
 
@@ -103,6 +104,7 @@ export default function SettingsScreen() {
       subtitle="Manage session guard behavior and notification preferences."
     >
       <ScrollView contentContainerStyle={[styles.content, isExpanded && styles.contentExpanded]} showsVerticalScrollIndicator={false}>
+        <TrustStrip />
         <GlassCard
           style={styles.card}
           accessible

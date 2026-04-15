@@ -5,9 +5,10 @@ import { Screen } from "@/src/components/screen";
 import { GlassCard } from "@/src/components/glass-card";
 import { DashboardSkeleton } from "@/src/components/loading-states";
 import { MoneyText } from "@/src/components/money-text";
+import { TrustStrip } from "@/src/components/trust-strip";
 import { usePortfolioStore } from "@/src/state/use-portfolio-store";
 import { colors, radius, spacing, touchTargets, typography } from "@/src/theme/design-tokens";
-import { ActivityIndicator, Animated, Easing, Platform, Pressable, ScrollView, StyleProp, StyleSheet, Text, TextInput, TextStyle, View, useWindowDimensions } from "react-native";
+import { ActivityIndicator, Animated, Easing, Modal, Platform, Pressable, ScrollView, StyleProp, StyleSheet, Text, TextInput, TextStyle, View, useWindowDimensions } from "react-native";
 import Svg, { Circle, Path } from "react-native-svg";
 
 import { breakpoints } from "@/src/theme/design-tokens";
@@ -20,18 +21,21 @@ type GuardedConfirmationState = {
   guidance: string;
 };
 
+type RefreshDialogState = {
+  title: string;
+  message: string;
+  guidance: string;
+};
+
 export default function DashboardScreen() {
   const router = useRouter();
   const { width } = useWindowDimensions();
   const holdings = usePortfolioStore((state) => state.holdings);
   const portfolioName = usePortfolioStore((state) => state.portfolioName);
+  const authSession = usePortfolioStore((state) => state.authSession);
   const totalValue = usePortfolioStore((state) => state.totalValue);
-  const unrealizedGainLoss = usePortfolioStore((state) => state.unrealizedGainLoss);
-  const unrealizedGainLossPercent = usePortfolioStore((state) => state.unrealizedGainLossPercent);
   const combinedGainLoss = usePortfolioStore((state) => state.combinedGainLoss);
   const combinedGainLossPercent = usePortfolioStore((state) => state.combinedGainLossPercent);
-  const dayChange = usePortfolioStore((state) => state.dayChange);
-  const dayChangePercent = usePortfolioStore((state) => state.dayChangePercent);
   const holdingsCount = usePortfolioStore((state) => state.holdings.length);
   const isLoading = usePortfolioStore((state) => state.isLoading);
   const isRefreshing = usePortfolioStore((state) => state.isRefreshing);
@@ -53,8 +57,6 @@ export default function DashboardScreen() {
   const sellTransactions = usePortfolioStore((state) => state.sellTransactions);
   const guardedOfflineQueue = usePortfolioStore((state) => state.guardedOfflineQueue);
   const auditRecords = usePortfolioStore((state) => state.auditRecords);
-  const realizedGainLoss = usePortfolioStore((state) => state.realizedGainLoss);
-  const realizedGainLossPercent = usePortfolioStore((state) => state.realizedGainLossPercent);
   const selectedAssetClass = usePortfolioStore((state) => state.selectedAssetClass);
   const setSelectedAssetClass = usePortfolioStore((state) => state.setSelectedAssetClass);
   const assetClassSummaries = usePortfolioStore((state) => state.assetClassSummaries);
@@ -64,10 +66,6 @@ export default function DashboardScreen() {
   const isExpanded = width >= breakpoints.expanded;
   const selectedAssetClassSummary = assetClassSummaries.find((summary) => summary.key === selectedAssetClass) ?? assetClassSummaries[0];
   const allocationSegments = useMemo(() => createAllocationSegments(assetClassSummaries, selectedAssetClass), [assetClassSummaries, selectedAssetClass]);
-  const totalValueMotion = useSettleMotion(totalValue, isReducedMotionEnabled);
-  const unrealizedMotion = useSettleMotion(unrealizedGainLoss, isReducedMotionEnabled);
-  const realizedMotion = useSettleMotion(realizedGainLoss, isReducedMotionEnabled);
-  const combinedMotion = useSettleMotion(combinedGainLoss, isReducedMotionEnabled);
   const assetContextMotion = useSettleMotion(selectedAssetClass, isReducedMotionEnabled);
   const chartRevealMotion = useSettleMotion(`${selectedAssetClass}-${allocationSegments.length}`, isReducedMotionEnabled);
   const transactionListMotionTrigger = useMemo(
@@ -105,10 +103,70 @@ export default function DashboardScreen() {
     };
   }, [transactions, sellTransactions, guardedOfflineQueue]);
   const freshnessLabel = lastUpdatedAt ? formatRefreshTime(lastUpdatedAt) : "No refresh completed yet";
+  const portfolioPerformanceTone = combinedGainLoss >= 0 ? "gain" : "loss";
+  const portfolioPerformanceArrow = combinedGainLoss >= 0 ? "↑" : "↓";
+  const investedByAssetType = useMemo(() => {
+    const labelByKey = assetClassSummaries.reduce<Record<"equities" | "etfs" | "cash", string>>(
+      (accumulator, summary) => {
+        if (summary.key !== "all") {
+          accumulator[summary.key] = summary.label;
+        }
+
+        return accumulator;
+      },
+      {
+        equities: "Equities",
+        etfs: "ETFs",
+        cash: "Cash"
+      }
+    );
+    const totals = holdings.reduce(
+      (accumulator, holding) => {
+        if (holding.symbol === "CASH") {
+          accumulator.cash += holding.costBasis;
+          return accumulator;
+        }
+
+        if (holding.symbol === "VTI") {
+          accumulator.etfs += holding.costBasis;
+          return accumulator;
+        }
+
+        accumulator.equities += holding.costBasis;
+        return accumulator;
+      },
+      {
+        equities: 0,
+        etfs: 0,
+        cash: 0
+      }
+    );
+
+    return [
+      {
+        key: "equities" as const,
+        label: labelByKey.equities,
+        amount: totals.equities,
+        color: "#F2D4A5"
+      },
+      {
+        key: "etfs" as const,
+        label: labelByKey.etfs,
+        amount: totals.etfs,
+        color: "#F6C46C"
+      },
+      {
+        key: "cash" as const,
+        label: labelByKey.cash,
+        amount: totals.cash,
+        color: "#EF9226"
+      }
+    ];
+  }, [assetClassSummaries, holdings]);
   const refreshStatusMessage = getRefreshStatusMessage({
     isRefreshing,
     isDataStale,
-    refreshError,
+    refreshError: visibleRefreshError,
     isReducedMotionEnabled
   });
   const syncWarningMessage = isOffline
@@ -141,6 +199,12 @@ export default function DashboardScreen() {
   const [sellFeedback, setSellFeedback] = useState<string | null>(null);
   const [recoveryFeedback, setRecoveryFeedback] = useState<string | null>(null);
   const [guardedConfirmation, setGuardedConfirmation] = useState<GuardedConfirmationState | null>(null);
+  const [refreshBlockDialog, setRefreshBlockDialog] = useState<RefreshDialogState | null>(null);
+  const hasAuthenticatedSession = Boolean(authSession?.accountId);
+  const visiblePricingStatusMessage = pricingStatusMessage && !isRefreshBlockedMessage(pricingStatusMessage)
+    ? pricingStatusMessage
+    : null;
+  const visibleRefreshError = refreshError && !isRefreshBlockedMessage(refreshError) ? refreshError : null;
 
   useEffect(() => {
     if (buySymbols.length > 0 && !buySymbols.includes(buySymbol)) {
@@ -153,6 +217,20 @@ export default function DashboardScreen() {
       setSellSymbol(sellSymbols[0]);
     }
   }, [sellSymbols, sellSymbol]);
+
+  useEffect(() => {
+    if (!refreshError || !isRefreshBlockedMessage(refreshError)) {
+      return;
+    }
+
+    setRefreshBlockDialog({
+      title: hasAuthenticatedSession ? "Refresh unavailable offline" : "Refresh requires sign-in",
+      message: refreshError,
+      guidance: hasAuthenticatedSession
+        ? "Reconnect to the internet, then tap Refresh values again."
+        : "Open Settings to sign in, then return and retry the refresh."
+    });
+  }, [hasAuthenticatedSession, refreshError]);
 
   function resetTransactionForm() {
     setBuyQuantity("");
@@ -184,6 +262,28 @@ export default function DashboardScreen() {
     setBuyTradeDate(transaction.tradeDate);
     setBuyAcquisitionFees(transaction.acquisitionFees.toFixed(2));
     setBuyFeedback("Editing existing transaction. Save to apply changes.");
+  }
+
+  function handleRefreshAction() {
+    if (!hasAuthenticatedSession) {
+      setRefreshBlockDialog({
+        title: "Refresh requires sign-in",
+        message: "Live pricing refresh is available after you sign in with an authenticated account.",
+        guidance: "Open Settings to authenticate, then return and tap Refresh values again."
+      });
+      return;
+    }
+
+    if (isOffline) {
+      setRefreshBlockDialog({
+        title: "Refresh unavailable offline",
+        message: "Live pricing refresh is currently blocked while your device is offline.",
+        guidance: "Reconnect to the internet, then tap Refresh values again."
+      });
+      return;
+    }
+
+    void refreshPortfolio();
   }
 
   async function handleDeleteTransaction(transactionId: string, offlineGuardAcknowledged = false) {
@@ -364,87 +464,57 @@ export default function DashboardScreen() {
       <View style={styles.rootGrid}>
         <View style={[styles.primaryColumn, isExpanded && styles.primaryColumnExpanded]}>
           <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+            <TrustStrip />
             <View style={styles.pageHeader}>
               <Text style={styles.pageEyebrow}>Portfolio overview</Text>
               <Text style={styles.pageTitle}>{portfolioName}</Text>
               <Text style={styles.pageSubtitle}>Baseline tabs scaffold with a ready state layer and Android build config.</Text>
             </View>
 
-            <View style={[styles.kpiRow, isTablet && styles.kpiRowTablet]}>
-              <Animated.View style={[styles.kpiAnimatedWrap, getSettleMotionStyle(totalValueMotion)]}>
-                <GlassCard style={styles.kpiCard} accessible accessibilityRole="summary" accessibilityLabel={`Total portfolio value ${totalValue.toFixed(2)} dollars.`} accessibilityHint="Current combined market value across all holdings.">
-                  <Text style={styles.kpiLabel}>Total value</Text>
-                  <CountUpMoneyText value={totalValue} variant="large" isReducedMotionEnabled={isReducedMotionEnabled} style={styles.kpiValue} />
-                  <Text style={styles.kpiMeta}>Across {holdingsCount} holdings</Text>
-                </GlassCard>
-              </Animated.View>
-
-              <Animated.View style={[styles.kpiAnimatedWrap, getSettleMotionStyle(unrealizedMotion)]}>
-                <GlassCard style={styles.kpiCard} accessible accessibilityRole="summary" accessibilityLabel={`Unrealized profit or loss ${unrealizedGainLoss >= 0 ? "gain" : "loss"} ${Math.abs(unrealizedGainLoss).toFixed(2)} dollars, ${unrealizedGainLossPercent.toFixed(2)} percent.`} accessibilityHint="Open-position profit or loss across currently held assets.">
-                  <Text style={styles.kpiLabel}>Unrealized P/L</Text>
-                  <MoneyText variant="large" tone={unrealizedGainLoss >= 0 ? "gain" : "loss"} style={styles.kpiValue}>
-                    {formatTrendLabel(unrealizedGainLoss)}{" "}
-                    <CountUpSignedMoneyText value={unrealizedGainLoss} variant="large" tone={unrealizedGainLoss >= 0 ? "gain" : "loss"} isReducedMotionEnabled={isReducedMotionEnabled} />
-                  </MoneyText>
-                  <Text style={styles.kpiMeta}>
-                    <MoneyText tone={unrealizedGainLoss >= 0 ? "gain" : "loss"} variant="small">
-                      {formatTrendLabel(unrealizedGainLossPercent)} {formatPercentSigned(unrealizedGainLossPercent)}
-                    </MoneyText>{" "}
-                    open-position return
-                  </Text>
-                </GlassCard>
-              </Animated.View>
-
-              <Animated.View style={[styles.kpiAnimatedWrap, getSettleMotionStyle(realizedMotion)]}>
-                <GlassCard style={styles.kpiCard} accessible accessibilityRole="summary" accessibilityLabel={`Realized profit or loss ${realizedGainLoss >= 0 ? "gain" : "loss"} ${Math.abs(realizedGainLoss).toFixed(2)} dollars, ${realizedGainLossPercent.toFixed(2)} percent.`} accessibilityHint="Realized gain or loss from completed sell transactions.">
-                  <Text style={styles.kpiLabel}>Realized P/L</Text>
-                  <MoneyText variant="large" tone={realizedGainLoss >= 0 ? "gain" : "loss"} style={styles.kpiValue}>
-                    {formatTrendLabel(realizedGainLoss)}{" "}
-                    <CountUpSignedMoneyText value={realizedGainLoss} variant="large" tone={realizedGainLoss >= 0 ? "gain" : "loss"} isReducedMotionEnabled={isReducedMotionEnabled} />
-                  </MoneyText>
-                  <Text style={styles.kpiMeta}>
-                    <MoneyText tone={realizedGainLoss >= 0 ? "gain" : "loss"} variant="small">
-                      {formatTrendLabel(realizedGainLossPercent)} {formatPercentSigned(realizedGainLossPercent)}
-                    </MoneyText>{" "}
-                    realized return
-                  </Text>
-                </GlassCard>
-              </Animated.View>
-
-              <Animated.View style={[styles.kpiAnimatedWrap, getSettleMotionStyle(combinedMotion)]}>
-                <GlassCard style={styles.kpiCard} accessible accessibilityRole="summary" accessibilityLabel={`Combined profit or loss ${combinedGainLoss >= 0 ? "gain" : "loss"} ${Math.abs(combinedGainLoss).toFixed(2)} dollars, ${combinedGainLossPercent.toFixed(2)} percent.`} accessibilityHint="Combined realized and unrealized portfolio performance.">
-                  <Text style={styles.kpiLabel}>Combined P/L</Text>
-                  <MoneyText variant="large" tone={combinedGainLoss >= 0 ? "gain" : "loss"} style={styles.kpiValue}>
-                    {formatTrendLabel(combinedGainLoss)}{" "}
-                    <CountUpSignedMoneyText value={combinedGainLoss} variant="large" tone={combinedGainLoss >= 0 ? "gain" : "loss"} isReducedMotionEnabled={isReducedMotionEnabled} />
-                  </MoneyText>
-                  <Text style={styles.kpiMeta}>
-                    <MoneyText tone={combinedGainLoss >= 0 ? "gain" : "loss"} variant="small">
-                      {formatTrendLabel(combinedGainLossPercent)} {formatPercentSigned(combinedGainLossPercent)}
-                    </MoneyText>{" "}
-                    total performance
-                  </Text>
-                </GlassCard>
-              </Animated.View>
-            </View>
-
-            {isReducedMotionEnabled ? <Text style={styles.motionFallbackNote}>Reduced-motion mode: KPI changes update instantly with full numeric labels.</Text> : null}
-
             <GlassCard
               style={styles.heroCard}
               accessible
               accessibilityRole="summary"
-              accessibilityLabel={`Portfolio value ${totalValue.toFixed(2)} dollars. ${dayChange >= 0 ? "Gain" : "Loss"} ${Math.abs(dayChange).toFixed(2)} dollars today.`}
+              accessibilityLabel={`Total asset value ${formatVndValue(totalValue)} VND. Portfolio ${combinedGainLoss >= 0 ? "profit" : "loss"} ${Math.abs(combinedGainLoss).toFixed(2)} dollars with ${Math.abs(combinedGainLossPercent).toFixed(2)} percent change.`}
               accessibilityHint="Primary valuation card with the latest portfolio total and daily change."
             >
-              <Text style={styles.heroLabel}>Total value</Text>
+              <Text style={styles.heroLabel}>Total asset</Text>
               <CountUpMoneyText value={totalValue} variant="large" isReducedMotionEnabled={isReducedMotionEnabled} style={styles.heroValue} />
-              <Text style={styles.heroMeta}>
-                <MoneyText tone={dayChange >= 0 ? "gain" : "loss"} variant="small">
-                  {formatTrendLabel(dayChange)} {formatCurrencySigned(dayChange)}
-                </MoneyText>{" "}
-                today • <MoneyText tone="muted" variant="small">{formatPercentSigned(dayChangePercent)}</MoneyText>
-              </Text>
+
+              <View style={styles.heroPerformanceRow}>
+                <MoneyText tone={portfolioPerformanceTone} variant="medium" style={styles.heroPerformanceValue}>
+                  {formatCurrencySigned(combinedGainLoss)}
+                </MoneyText>
+                <View
+                  style={[
+                    styles.heroPerformanceBadge,
+                    combinedGainLoss >= 0 ? styles.heroPerformanceBadgeGain : styles.heroPerformanceBadgeLoss
+                  ]}
+                >
+                  <Text style={[styles.heroPerformanceArrow, combinedGainLoss >= 0 ? styles.heroPerformanceArrowGain : styles.heroPerformanceArrowLoss]}>
+                    {portfolioPerformanceArrow}
+                  </Text>
+                  <MoneyText tone={portfolioPerformanceTone} variant="small">
+                    {formatPercentSigned(combinedGainLossPercent)}
+                  </MoneyText>
+                </View>
+              </View>
+
+              <View style={styles.heroDivider} />
+
+              <View style={styles.investedList}>
+                {investedByAssetType.map((assetType) => (
+                  <View key={assetType.key} style={styles.investedRow}>
+                    <View style={styles.investedLabelWrap}>
+                      <View style={[styles.investedDot, { backgroundColor: assetType.color }]} />
+                      <Text style={styles.investedLabel}>{assetType.label}</Text>
+                    </View>
+                    <MoneyText variant="medium" style={styles.investedAmount}>
+                      {formatCurrencyValue(assetType.amount)}
+                    </MoneyText>
+                  </View>
+                ))}
+              </View>
 
               <Text
                 style={styles.transitionStatus}
@@ -454,13 +524,13 @@ export default function DashboardScreen() {
                 {refreshStatusMessage}
               </Text>
 
-              {pricingStatusMessage ? (
+              {visiblePricingStatusMessage ? (
                 <Text
                   style={styles.pricingStatus}
                   accessibilityRole="text"
                   accessibilityLiveRegion="polite"
                 >
-                  {pricingStatusMessage}
+                  {visiblePricingStatusMessage}
                 </Text>
               ) : null}
 
@@ -474,9 +544,7 @@ export default function DashboardScreen() {
                 </Text>
 
                 <Pressable
-                  onPress={() => {
-                    void refreshPortfolio();
-                  }}
+                  onPress={handleRefreshAction}
                   style={({ pressed }) => [
                     styles.refreshAction,
                     pressed && !isReducedMotionEnabled ? styles.refreshActionPressed : undefined,
@@ -485,7 +553,7 @@ export default function DashboardScreen() {
                   disabled={isRefreshing}
                   accessibilityRole="button"
                   accessibilityLabel="Refresh portfolio values"
-                  accessibilityHint={Platform.OS === "web" ? undefined : "Fetches latest prices. If refresh fails, your last cached values stay visible."}
+                  accessibilityHint={Platform.OS === "web" ? undefined : "Fetches latest prices. If refresh is unavailable, a dialog explains the next step."}
                   hitSlop={8}
                 >
                   {isRefreshing && !isReducedMotionEnabled ? <ActivityIndicator size="small" color={colors.primaryActionText} /> : null}
@@ -493,34 +561,59 @@ export default function DashboardScreen() {
                 </Pressable>
               </View>
 
-              {isOffline ? (
-                <View style={styles.blockedActionHintCard}>
-                  <Text style={styles.blockedActionHintTitle}>Refresh blocked while offline</Text>
-                  <Text style={styles.blockedActionHintBody}>Reconnect to run live pricing refresh, then tap Refresh values.</Text>
-                  <Pressable
-                    onPress={() => {
-                      void refreshPortfolio();
-                    }}
-                    style={({ pressed }) => [styles.blockedActionHintButton, pressed && !isReducedMotionEnabled ? styles.inlineActionPressed : undefined]}
-                    accessibilityRole="button"
-                    accessibilityLabel="Retry refresh guidance"
-                    accessibilityHint={Platform.OS === "web" ? undefined : "Replays the blocked refresh request and shows reconnect guidance."}
-                  >
-                    <Text style={styles.blockedActionHintButtonText}>Retry refresh request</Text>
-                  </Pressable>
-                </View>
-              ) : null}
-
-              {refreshError ? (
+              {visibleRefreshError ? (
                 <Text
                   style={styles.retryHint}
                   accessibilityRole="text"
                   accessibilityLiveRegion="polite"
                 >
-                  {refreshError}
+                  {visibleRefreshError}
                 </Text>
               ) : null}
             </GlassCard>
+
+            <Modal
+              animationType="fade"
+              transparent
+              visible={Boolean(refreshBlockDialog)}
+              onRequestClose={() => setRefreshBlockDialog(null)}
+            >
+              <View style={styles.refreshDialogOverlay}>
+                <GlassCard
+                  style={styles.guardrailModalCard}
+                  accessible
+                  accessibilityRole="alert"
+                  accessibilityLabel={refreshBlockDialog?.title ?? "Refresh guidance"}
+                >
+                  <Text style={styles.guardrailTitle}>{refreshBlockDialog?.title}</Text>
+                  <Text style={styles.guardrailBody}>{refreshBlockDialog?.message}</Text>
+                  <Text style={styles.guardrailBody}>{refreshBlockDialog?.guidance}</Text>
+                  <View style={styles.guardrailActions}>
+                    {!hasAuthenticatedSession ? (
+                      <Pressable
+                        onPress={() => {
+                          setRefreshBlockDialog(null);
+                          router.push("/(tabs)/settings" as never);
+                        }}
+                        style={({ pressed }) => [styles.guardrailConfirmAction, pressed && !isReducedMotionEnabled ? styles.inlineActionPressed : undefined]}
+                        accessibilityRole="button"
+                        accessibilityLabel="Open settings to sign in"
+                      >
+                        <Text style={styles.guardrailConfirmText}>Open settings</Text>
+                      </Pressable>
+                    ) : null}
+                    <Pressable
+                      onPress={() => setRefreshBlockDialog(null)}
+                      style={({ pressed }) => [styles.guardrailCancelAction, pressed && !isReducedMotionEnabled ? styles.inlineActionPressed : undefined]}
+                      accessibilityRole="button"
+                      accessibilityLabel="Dismiss refresh guidance"
+                    >
+                      <Text style={styles.guardrailCancelText}>Dismiss</Text>
+                    </Pressable>
+                  </View>
+                </GlassCard>
+              </View>
+            </Modal>
 
             <GlassCard
               accessible
@@ -1299,7 +1392,7 @@ function getRefreshStatusMessage({
   }
 
   if (refreshError) {
-    return refreshError;
+    return "Last confirmed values stay visible while refresh becomes available again.";
   }
 
   if (isDataStale) {
@@ -1357,29 +1450,8 @@ function CountUpMoneyText({
 
   return (
     <MoneyText tone={tone} variant={variant} style={style}>
-      {formatCurrencyValue(displayValue)}
-    </MoneyText>
-  );
-}
-
-function CountUpSignedMoneyText({
-  value,
-  tone = "default",
-  variant = "medium",
-  isReducedMotionEnabled,
-  style
-}: {
-  value: number;
-  tone?: "default" | "gain" | "loss" | "muted" | "primary";
-  variant?: "large" | "medium" | "small";
-  isReducedMotionEnabled: boolean;
-  style?: StyleProp<TextStyle>;
-}) {
-  const displayValue = useCountUpValue(value, isReducedMotionEnabled);
-
-  return (
-    <MoneyText tone={tone} variant={variant} style={style}>
-      {formatCurrencySigned(displayValue)}
+      {formatVndValue(displayValue)}
+      <Text style={styles.heroValueCurrency}> VND</Text>
     </MoneyText>
   );
 }
@@ -1527,6 +1599,16 @@ function formatCurrencyValue(value: number) {
   return `$${value.toLocaleString(undefined, { minimumFractionDigits: 2 })}`;
 }
 
+function formatVndValue(value: number) {
+  return Math.round(value).toLocaleString("vi-VN");
+}
+
+function isRefreshBlockedMessage(message: string) {
+  const normalizedMessage = message.toLowerCase();
+
+  return normalizedMessage.includes("blocked") || normalizedMessage.includes("authenticate");
+}
+
 function useSettleMotion(
   trigger: number | string,
   isReducedMotionEnabled: boolean,
@@ -1558,16 +1640,6 @@ function useSettleMotion(
   }, [delayMs, durationMs, fromValue, trigger, isReducedMotionEnabled, progress]);
 
   return progress;
-}
-
-function getSettleMotionStyle(progress: Animated.Value) {
-  return {
-    opacity: progress.interpolate({ inputRange: [0, 1], outputRange: [0, 1] }),
-    transform: [
-      { translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [12, 0] }) },
-      { scale: progress.interpolate({ inputRange: [0, 1], outputRange: [0.995, 1] }) }
-    ]
-  };
 }
 
 function getListRevealStyle(progress: Animated.Value) {
@@ -1684,31 +1756,6 @@ const styles = StyleSheet.create({
     maxWidth: 520,
     ...typography.body
   },
-  kpiRow: {
-    gap: spacing.md
-  },
-  kpiRowTablet: {
-    flexDirection: "row"
-  },
-  kpiCard: {
-    padding: spacing.lg,
-    borderRadius: radius.lg
-  },
-  kpiAnimatedWrap: {
-    flex: 1
-  },
-  kpiLabel: {
-    color: colors.textMuted,
-    marginBottom: spacing.sm,
-    ...typography.eyebrow
-  },
-  kpiValue: {
-    marginBottom: spacing.xs
-  },
-  kpiMeta: {
-    color: colors.textMuted,
-    ...typography.body
-  },
   heroCard: {
     padding: spacing.xl,
     borderRadius: radius.xl,
@@ -1719,10 +1766,90 @@ const styles = StyleSheet.create({
     marginBottom: spacing.sm,
     ...typography.eyebrow
   },
-  heroMeta: {
+  heroValue: {
+    color: colors.text,
+    ...typography.valueLarge
+  },
+  heroValueCurrency: {
+    color: colors.textMuted,
+    ...typography.valueMedium
+  },
+  heroPerformanceRow: {
+    marginTop: spacing.md,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.lg,
+    flexWrap: "wrap"
+  },
+  heroPerformanceValue: {
+    ...typography.valueMedium
+  },
+  heroPerformanceBadge: {
+    minHeight: touchTargets.minimum,
+    borderRadius: radius.pill,
+    paddingHorizontal: spacing.sm,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: spacing.xs,
+    borderWidth: 1
+  },
+  heroPerformanceBadgeGain: {
+    backgroundColor: "rgba(124, 255, 138, 0.12)",
+    borderColor: colors.gain
+  },
+  heroPerformanceBadgeLoss: {
+    backgroundColor: "rgba(255, 107, 122, 0.12)",
+    borderColor: colors.loss
+  },
+  heroPerformanceArrow: {
+    ...typography.label
+  },
+  heroPerformanceArrowGain: {
+    color: colors.gainText
+  },
+  heroPerformanceArrowLoss: {
+    color: colors.lossText
+  },
+  heroDivider: {
     marginTop: spacing.sm,
-    ...typography.body,
-    color: colors.textMuted
+    borderBottomWidth: 1,
+    borderBottomColor: colors.divider
+  },
+  investedList: {
+    marginTop: spacing.md,
+    gap: spacing.sm
+  },
+  investedRow: {
+    minHeight: touchTargets.minimum,
+    borderRadius: radius.md,
+    backgroundColor: colors.surfaceMuted,
+    borderWidth: 1,
+    borderColor: colors.divider,
+    paddingHorizontal: spacing.md,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: spacing.md
+  },
+  investedLabelWrap: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+    flexShrink: 1
+  },
+  investedDot: {
+    width: 14,
+    height: 14,
+    borderRadius: radius.pill
+  },
+  investedLabel: {
+    color: colors.text,
+    ...typography.section
+  },
+  investedAmount: {
+    color: colors.text,
+    ...typography.valueMedium
   },
   transitionStatus: {
     marginTop: spacing.sm,
@@ -1770,6 +1897,13 @@ const styles = StyleSheet.create({
     marginTop: spacing.sm,
     color: colors.textMuted,
     ...typography.body
+  },
+  refreshDialogOverlay: {
+    flex: 1,
+    backgroundColor: "rgba(7, 10, 18, 0.64)",
+    justifyContent: "center",
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.xl
   },
   assetTabsCard: {
     padding: spacing.md

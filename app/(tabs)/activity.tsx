@@ -1,6 +1,7 @@
 import { Screen } from "@/src/components/screen";
 import { GlassCard } from "@/src/components/glass-card";
 import { ActivitySkeleton } from "@/src/components/loading-states";
+import { TrustStrip } from "@/src/components/trust-strip";
 import { usePortfolioStore } from "@/src/state/use-portfolio-store";
 import { colors, radius, spacing, touchTargets, typography } from "@/src/theme/design-tokens";
 import { ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
@@ -29,6 +30,7 @@ export default function ActivityScreen() {
       subtitle="A baseline feed for trades, sync events, and portfolio milestones."
     >
       <ScrollView contentContainerStyle={[styles.content, isExpanded && styles.contentExpanded]} showsVerticalScrollIndicator={false}>
+        <TrustStrip />
         {activities.map((activity) => (
           <GlassCard
             key={activity.id}
