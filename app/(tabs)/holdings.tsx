@@ -177,7 +177,7 @@ function HistoricalValueChart({ points }: { points: HistoryPoint[] }) {
   const maxValue = Math.max(...points.map((point) => point.value), 1);
 
   return (
-    <View style={styles.chartTrack} accessible accessibilityRole="image" accessibilityLabel="Historical value bar chart for selected interval.">
+    <View style={styles.chartTrack} accessibilityRole="image" accessibilityLabel="Historical value bar chart for selected interval.">
       {points.map((point, index) => {
         const heightRatio = point.value / maxValue;
 
@@ -189,7 +189,7 @@ function HistoricalValueChart({ points }: { points: HistoryPoint[] }) {
 
 function Metric({ label, value, tone = "default" }: { label: string; value: string; tone?: "default" | "gain" | "loss" }) {
   return (
-    <View style={styles.metric} accessible accessibilityLabel={`${label} ${value}`}>
+    <View style={styles.metric} accessibilityLabel={`${label} ${value}`}>
       <Text style={styles.metricLabel}>{label}</Text>
       <MoneyText tone={tone} variant="small" style={styles.metricValue}>
         {value}

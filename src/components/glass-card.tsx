@@ -1,15 +1,26 @@
 import { ReactNode } from "react";
-import { StyleProp, StyleSheet, View, ViewStyle } from "react-native";
+import { Platform, StyleProp, StyleSheet, View, ViewProps, ViewStyle } from "react-native";
 
 import { colors, elevation, radius, spacing } from "@/src/theme/design-tokens";
 
 type GlassCardProps = {
   children: ReactNode;
   style?: StyleProp<ViewStyle>;
-};
+} & ViewProps;
 
-export function GlassCard({ children, style }: GlassCardProps) {
-  return <View style={[styles.card, style]}>{children}</View>;
+export function GlassCard({ children, style, accessible, accessibilityHint, ...rest }: GlassCardProps) {
+  const forwardedProps: ViewProps & Record<string, unknown> = { ...rest };
+
+  if (Platform.OS === "web") {
+    if (typeof accessibilityHint === "string" && accessibilityHint.length > 0) {
+      forwardedProps["aria-description"] = accessibilityHint;
+    }
+  } else {
+    forwardedProps.accessible = accessible;
+    forwardedProps.accessibilityHint = accessibilityHint;
+  }
+
+  return <View {...forwardedProps} style={[styles.card, style]}>{children}</View>;
 }
 
 const styles = StyleSheet.create({

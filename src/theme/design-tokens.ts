@@ -104,18 +104,12 @@ export const typography = {
 
 export const elevation = {
   glass: {
-    shadowColor: colors.shadow,
-    shadowOpacity: 0.35,
-    shadowRadius: 20,
-    shadowOffset: { width: 0, height: 14 },
-    elevation: 8
+    boxShadow: Platform.OS === "web" ? "0px 14px 20px rgba(0, 0, 0, 0.35)" : undefined,
+    elevation: Platform.OS === "web" ? undefined : 8
   },
   subtle: {
-    shadowColor: colors.shadow,
-    shadowOpacity: 0.18,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 8 },
-    elevation: 4
+    boxShadow: Platform.OS === "web" ? "0px 8px 12px rgba(0, 0, 0, 0.18)" : undefined,
+    elevation: Platform.OS === "web" ? undefined : 4
   }
 } as const;
 

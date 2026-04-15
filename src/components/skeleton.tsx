@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { Animated, StyleProp, StyleSheet, View, ViewStyle } from "react-native";
+import { Animated, Platform, StyleProp, StyleSheet, View, ViewStyle } from "react-native";
 
 import { colors, motion, radius } from "@/src/theme/design-tokens";
 import { useReducedMotion } from "@/src/hooks/use-reduced-motion";
@@ -22,12 +22,12 @@ export function Skeleton({ style }: SkeletonProps) {
         Animated.timing(opacity, {
           toValue: 0.85,
           duration: motion.slow,
-          useNativeDriver: true
+          useNativeDriver: Platform.OS !== "web"
         }),
         Animated.timing(opacity, {
           toValue: 0.45,
           duration: motion.slow,
-          useNativeDriver: true
+          useNativeDriver: Platform.OS !== "web"
         })
       ])
     );
@@ -37,12 +37,15 @@ export function Skeleton({ style }: SkeletonProps) {
     return () => animation.stop();
   }, [isReducedMotionEnabled, opacity]);
 
-  return <Animated.View pointerEvents="none" style={[styles.base, !isReducedMotionEnabled && { opacity }, style]} />;
+  return <Animated.View style={[styles.base, styles.noPointerEvents, !isReducedMotionEnabled && { opacity }, style]} />;
 }
 
 const styles = StyleSheet.create({
   base: {
     backgroundColor: colors.surfaceMuted,
     borderRadius: radius.md
+  },
+  noPointerEvents: {
+    pointerEvents: "none"
   }
 });

@@ -6,7 +6,7 @@ import { colors, radius, spacing } from "@/src/theme/design-tokens";
 
 export function DashboardSkeleton() {
   return (
-    <View style={styles.stack} accessible accessibilityLabel="Loading portfolio overview">
+    <View style={styles.stack} accessibilityLabel="Loading portfolio overview">
       <GlassCard style={styles.heroCard}>
         <Skeleton style={styles.lineSm} />
         <Skeleton style={styles.lineLg} />
@@ -38,7 +38,7 @@ export function DashboardSkeleton() {
 
 export function HoldingsSkeleton() {
   return (
-    <View style={styles.stack} accessible accessibilityLabel="Loading holdings list">
+    <View style={styles.stack} accessibilityLabel="Loading holdings list">
       {[0, 1, 2].map((index) => (
         <GlassCard key={index} style={styles.holdingCard}>
           <Skeleton style={styles.lineMd} />
@@ -56,7 +56,7 @@ export function HoldingsSkeleton() {
 
 export function ActivitySkeleton() {
   return (
-    <View style={styles.stack} accessible accessibilityLabel="Loading recent activity">
+    <View style={styles.stack} accessibilityLabel="Loading recent activity">
       {[0, 1, 2].map((index) => (
         <GlassCard key={index} style={styles.activityCard}>
           <View style={styles.activityRow}>

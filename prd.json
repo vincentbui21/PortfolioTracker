@@ -617,6 +617,107 @@
                                                        "Changes are committed with a descriptive message"
                                                    ],
                             "priority":  58
+                        },
+                        {
+                            "id":  "US-059",
+                            "title":  "Phase 1: Simplify Portfolio Trust Status Badge",
+                            "description":  "Replace the expanded portfolio trust section with a compact online or offline status badge positioned in the top-right corner of the dashboard.",
+                            "acceptanceCriteria":  [
+                                                       "The trust area shows only an online or offline status indicator",
+                                                       "The indicator is placed in the top-right corner of the portfolio trust section",
+                                                       "Status is communicated with green for online and red for offline",
+                                                       "The detailed freshness loading and offline mode descriptions are removed to reduce vertical space"
+                                                   ],
+                            "priority":  59
+                        },
+                        {
+                            "id":  "US-060",
+                            "title":  "Phase 1: Remove Sticky Personal Portfolio Header",
+                            "description":  "Make the Personal Portfolio heading and supporting baseline tabs scaffold scroll normally instead of staying fixed at the top of the screen.",
+                            "acceptanceCriteria":  [
+                                                       "The Personal Portfolio heading is no longer sticky",
+                                                       "The supporting baseline tabs scaffold and ready state text scroll with the page content",
+                                                       "The section no longer occupies excessive vertical space on first render"
+                                                   ],
+                            "priority":  60
+                        },
+                        {
+                            "id":  "US-061",
+                            "title":  "Phase 1: Refine Portfolio Trust Bar to Liquid Glass Style",
+                            "description":  "Remove the rectangular blocking background around the trust area and redesign the trust bar with a modern iPhone-like liquid glass transparency treatment while preserving online indicator clarity.",
+                            "acceptanceCriteria":  [
+                                                       "Any rectangular container outside the trust bar that blocks background visibility is removed",
+                                                       "Portfolio trust bar uses a translucent liquid glass style with subtle blur and modern contrast",
+                                                       "Online offline indicator remains clearly visible and readable on top of the translucent bar",
+                                                       "Updated trust bar integrates cleanly with dashboard layers on both light and dark surfaces"
+                                                   ],
+                            "priority":  61
+                        },
+                        {
+                            "id":  "US-062",
+                            "title":  "Phase 1: Add Settings Tab with Session Guard and Notification Controls",
+                            "description":  "Extend the bottom tab navigation to include a Settings destination and surface session guard and notification settings in that screen.",
+                            "acceptanceCriteria":  [
+                                                       "Bottom navigation includes dashboard holdings activity and settings tabs",
+                                                       "Settings tab opens a dedicated settings screen",
+                                                       "Settings screen includes session guard controls for lock timeout and protection behavior",
+                                                       "Settings screen includes notification controls for permission state channel preferences and enable disable toggles"
+                                                   ],
+                            "priority":  62
+                        },
+                        {
+                            "id":  "US-063",
+                            "title":  "Phase 1: Add Count Up and Slide Fade Motion Enhancements",
+                            "description":  "Introduce modern motion patterns by animating key portfolio numbers with count-up behavior and applying slide plus fade-in reveals for core dashboard components.",
+                            "acceptanceCriteria":  [
+                                                       "Primary monetary and KPI values animate with smooth count-up transitions on first load and data refresh",
+                                                       "Key cards and list components use slide plus fade-in entrance animation",
+                                                       "Animation timing improves perceived responsiveness without reducing readability",
+                                                       "Reduced-motion mode provides accessible non-animated fallbacks for all added effects"
+                                                   ],
+                            "priority":  63
+                        },
+                        {
+                            "id":  "US-064",
+                            "title":  "Phase 1: Make Portfolio Trust Bar Scroll Normally",
+                            "description":  "Remove sticky positioning from the portfolio trust bar so it scrolls with the dashboard content instead of remaining fixed at the top.",
+                            "acceptanceCriteria":  [
+                                                       "The portfolio trust bar no longer stays fixed or sticky at the top of the screen",
+                                                       "The trust bar scrolls naturally with the rest of the dashboard content",
+                                                       "Dashboard layout spacing remains consistent after removing sticky positioning"
+                                                   ],
+                            "priority":  64
+                        },
+                        {
+                            "id":  "US-065",
+                            "title":  "Git Commit: Make Portfolio Trust Bar Scroll Normally",
+                            "description":  "Stage all changes and commit to git with message: \u0027feat: make portfolio trust bar scroll with dashboard content\u0027",
+                            "acceptanceCriteria":  [
+                                                       "All changes are staged",
+                                                       "Changes are committed with a descriptive message"
+                                                   ],
+                            "priority":  65
+                        },
+                        {
+                            "id":  "US-066",
+                            "title":  "Phase 1: Remove Session Guard and Notification Controls from Dashboard",
+                            "description":  "Remove session guard and notification preference controls from the dashboard page so they live only in the Settings tab.",
+                            "acceptanceCriteria":  [
+                                                       "Dashboard page no longer shows session guard controls",
+                                                       "Dashboard page no longer shows notification settings controls",
+                                                       "Session guard and notification settings remain available from the Settings tab"
+                                                   ],
+                            "priority":  66
+                        },
+                        {
+                            "id":  "US-067",
+                            "title":  "Git Commit: Remove Session Guard and Notification Controls from Dashboard",
+                            "description":  "Stage all changes and commit to git with message: \u0027feat: move session and notification controls out of dashboard\u0027",
+                            "acceptanceCriteria":  [
+                                                       "All changes are staged",
+                                                       "Changes are committed with a descriptive message"
+                                                   ],
+                            "priority":  67
                         }
                     ]
 }

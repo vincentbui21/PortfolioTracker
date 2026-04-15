@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+﻿import { ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "expo-router";
 
 import { Screen } from "@/src/components/screen";
@@ -7,7 +7,7 @@ import { DashboardSkeleton } from "@/src/components/loading-states";
 import { MoneyText } from "@/src/components/money-text";
 import { usePortfolioStore } from "@/src/state/use-portfolio-store";
 import { colors, radius, spacing, touchTargets, typography } from "@/src/theme/design-tokens";
-import { ActivityIndicator, Animated, Easing, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
+import { ActivityIndicator, Animated, Easing, Platform, Pressable, ScrollView, StyleProp, StyleSheet, Text, TextInput, TextStyle, View, useWindowDimensions } from "react-native";
 import Svg, { Circle, Path } from "react-native-svg";
 
 import { breakpoints } from "@/src/theme/design-tokens";
@@ -80,6 +80,18 @@ export default function DashboardScreen() {
   const combinedMotion = useSettleMotion(combinedGainLoss, isReducedMotionEnabled);
   const assetContextMotion = useSettleMotion(selectedAssetClass, isReducedMotionEnabled);
   const chartRevealMotion = useSettleMotion(`${selectedAssetClass}-${allocationSegments.length}`, isReducedMotionEnabled);
+  const transactionListMotionTrigger = useMemo(
+    () => transactions.map((transaction) => `${transaction.id}:${transaction.syncStatus ?? "synced"}`).join("|"),
+    [transactions]
+  );
+  const sellTransactionListMotionTrigger = useMemo(
+    () => sellTransactions.map((transaction) => `${transaction.id}:${transaction.syncStatus ?? "synced"}`).join("|"),
+    [sellTransactions]
+  );
+  const auditListMotionTrigger = useMemo(
+    () => auditRecords.map((record) => `${record.id}:${record.timestamp}`).join("|"),
+    [auditRecords]
+  );
   const queuedGuardedEntries = useMemo(
     () => guardedOfflineQueue
       .filter((entry) => entry.status !== "success")
@@ -428,7 +440,12 @@ export default function DashboardScreen() {
 
   if (isLoading) {
     return (
-      <Screen eyebrow="Portfolio overview" title={portfolioName} subtitle="Baseline tabs scaffold with a ready state layer and Android build config.">
+      <Screen eyebrow="Portfolio overview" title={portfolioName} subtitle="Baseline tabs scaffold with a ready state layer and Android build config." showHeader={false}>
+        <View style={styles.pageHeader}>
+          <Text style={styles.pageEyebrow}>Portfolio overview</Text>
+          <Text style={styles.pageTitle}>{portfolioName}</Text>
+          <Text style={styles.pageSubtitle}>Baseline tabs scaffold with a ready state layer and Android build config.</Text>
+        </View>
         <DashboardSkeleton />
       </Screen>
     );
@@ -439,17 +456,22 @@ export default function DashboardScreen() {
       eyebrow="Portfolio overview"
       title={portfolioName}
       subtitle="Baseline tabs scaffold with a ready state layer and Android build config."
+      showHeader={false}
     >
       <View style={styles.rootGrid}>
         <View style={[styles.primaryColumn, isExpanded && styles.primaryColumnExpanded]}>
           <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+            <View style={styles.pageHeader}>
+              <Text style={styles.pageEyebrow}>Portfolio overview</Text>
+              <Text style={styles.pageTitle}>{portfolioName}</Text>
+              <Text style={styles.pageSubtitle}>Baseline tabs scaffold with a ready state layer and Android build config.</Text>
+            </View>
+
             <View style={[styles.kpiRow, isTablet && styles.kpiRowTablet]}>
               <Animated.View style={[styles.kpiAnimatedWrap, getSettleMotionStyle(totalValueMotion)]}>
                 <GlassCard style={styles.kpiCard} accessible accessibilityRole="summary" accessibilityLabel={`Total portfolio value ${totalValue.toFixed(2)} dollars.`} accessibilityHint="Current combined market value across all holdings.">
                   <Text style={styles.kpiLabel}>Total value</Text>
-                  <MoneyText variant="large" style={styles.kpiValue}>
-                    ${totalValue.toLocaleString(undefined, { minimumFractionDigits: 2 })}
-                  </MoneyText>
+                  <CountUpMoneyText value={totalValue} variant="large" isReducedMotionEnabled={isReducedMotionEnabled} style={styles.kpiValue} />
                   <Text style={styles.kpiMeta}>Across {holdingsCount} holdings</Text>
                 </GlassCard>
               </Animated.View>
@@ -458,7 +480,8 @@ export default function DashboardScreen() {
                 <GlassCard style={styles.kpiCard} accessible accessibilityRole="summary" accessibilityLabel={`Unrealized profit or loss ${unrealizedGainLoss >= 0 ? "gain" : "loss"} ${Math.abs(unrealizedGainLoss).toFixed(2)} dollars, ${unrealizedGainLossPercent.toFixed(2)} percent.`} accessibilityHint="Open-position profit or loss across currently held assets.">
                   <Text style={styles.kpiLabel}>Unrealized P/L</Text>
                   <MoneyText variant="large" tone={unrealizedGainLoss >= 0 ? "gain" : "loss"} style={styles.kpiValue}>
-                    {formatTrendLabel(unrealizedGainLoss)} {formatCurrencySigned(unrealizedGainLoss)}
+                    {formatTrendLabel(unrealizedGainLoss)}{" "}
+                    <CountUpSignedMoneyText value={unrealizedGainLoss} variant="large" tone={unrealizedGainLoss >= 0 ? "gain" : "loss"} isReducedMotionEnabled={isReducedMotionEnabled} />
                   </MoneyText>
                   <Text style={styles.kpiMeta}>
                     <MoneyText tone={unrealizedGainLoss >= 0 ? "gain" : "loss"} variant="small">
@@ -473,7 +496,8 @@ export default function DashboardScreen() {
                 <GlassCard style={styles.kpiCard} accessible accessibilityRole="summary" accessibilityLabel={`Realized profit or loss ${realizedGainLoss >= 0 ? "gain" : "loss"} ${Math.abs(realizedGainLoss).toFixed(2)} dollars, ${realizedGainLossPercent.toFixed(2)} percent.`} accessibilityHint="Realized gain or loss from completed sell transactions.">
                   <Text style={styles.kpiLabel}>Realized P/L</Text>
                   <MoneyText variant="large" tone={realizedGainLoss >= 0 ? "gain" : "loss"} style={styles.kpiValue}>
-                    {formatTrendLabel(realizedGainLoss)} {formatCurrencySigned(realizedGainLoss)}
+                    {formatTrendLabel(realizedGainLoss)}{" "}
+                    <CountUpSignedMoneyText value={realizedGainLoss} variant="large" tone={realizedGainLoss >= 0 ? "gain" : "loss"} isReducedMotionEnabled={isReducedMotionEnabled} />
                   </MoneyText>
                   <Text style={styles.kpiMeta}>
                     <MoneyText tone={realizedGainLoss >= 0 ? "gain" : "loss"} variant="small">
@@ -488,7 +512,8 @@ export default function DashboardScreen() {
                 <GlassCard style={styles.kpiCard} accessible accessibilityRole="summary" accessibilityLabel={`Combined profit or loss ${combinedGainLoss >= 0 ? "gain" : "loss"} ${Math.abs(combinedGainLoss).toFixed(2)} dollars, ${combinedGainLossPercent.toFixed(2)} percent.`} accessibilityHint="Combined realized and unrealized portfolio performance.">
                   <Text style={styles.kpiLabel}>Combined P/L</Text>
                   <MoneyText variant="large" tone={combinedGainLoss >= 0 ? "gain" : "loss"} style={styles.kpiValue}>
-                    {formatTrendLabel(combinedGainLoss)} {formatCurrencySigned(combinedGainLoss)}
+                    {formatTrendLabel(combinedGainLoss)}{" "}
+                    <CountUpSignedMoneyText value={combinedGainLoss} variant="large" tone={combinedGainLoss >= 0 ? "gain" : "loss"} isReducedMotionEnabled={isReducedMotionEnabled} />
                   </MoneyText>
                   <Text style={styles.kpiMeta}>
                     <MoneyText tone={combinedGainLoss >= 0 ? "gain" : "loss"} variant="small">
@@ -510,9 +535,7 @@ export default function DashboardScreen() {
               accessibilityHint="Primary valuation card with the latest portfolio total and daily change."
             >
               <Text style={styles.heroLabel}>Total value</Text>
-              <MoneyText variant="large" style={styles.heroValue}>
-                ${totalValue.toLocaleString(undefined, { minimumFractionDigits: 2 })}
-              </MoneyText>
+              <CountUpMoneyText value={totalValue} variant="large" isReducedMotionEnabled={isReducedMotionEnabled} style={styles.heroValue} />
               <Text style={styles.heroMeta}>
                 <MoneyText tone={dayChange >= 0 ? "gain" : "loss"} variant="small">
                   {formatTrendLabel(dayChange)} {formatCurrencySigned(dayChange)}
@@ -522,7 +545,7 @@ export default function DashboardScreen() {
 
               <Text
                 style={styles.transitionStatus}
-                accessibilityRole="status"
+                accessibilityRole="text"
                 accessibilityLiveRegion="polite"
               >
                 {refreshStatusMessage}
@@ -531,7 +554,7 @@ export default function DashboardScreen() {
               {pricingStatusMessage ? (
                 <Text
                   style={styles.pricingStatus}
-                  accessibilityRole="status"
+                  accessibilityRole="text"
                   accessibilityLiveRegion="polite"
                 >
                   {pricingStatusMessage}
@@ -559,7 +582,7 @@ export default function DashboardScreen() {
                   disabled={isRefreshing}
                   accessibilityRole="button"
                   accessibilityLabel="Refresh portfolio values"
-                  accessibilityHint="Fetches latest prices. If refresh fails, your last cached values stay visible."
+                  accessibilityHint={Platform.OS === "web" ? undefined : "Fetches latest prices. If refresh fails, your last cached values stay visible."}
                   hitSlop={8}
                 >
                   {isRefreshing && !isReducedMotionEnabled ? <ActivityIndicator size="small" color={colors.primaryActionText} /> : null}
@@ -578,7 +601,7 @@ export default function DashboardScreen() {
                     style={({ pressed }) => [styles.blockedActionHintButton, pressed && !isReducedMotionEnabled ? styles.inlineActionPressed : undefined]}
                     accessibilityRole="button"
                     accessibilityLabel="Retry refresh guidance"
-                    accessibilityHint="Replays the blocked refresh request and shows reconnect guidance."
+                    accessibilityHint={Platform.OS === "web" ? undefined : "Replays the blocked refresh request and shows reconnect guidance."}
                   >
                     <Text style={styles.blockedActionHintButtonText}>Retry refresh request</Text>
                   </Pressable>
@@ -588,7 +611,7 @@ export default function DashboardScreen() {
               {refreshError ? (
                 <Text
                   style={styles.retryHint}
-                  accessibilityRole="status"
+                  accessibilityRole="text"
                   accessibilityLiveRegion="polite"
                 >
                   {refreshError}
@@ -616,7 +639,7 @@ export default function DashboardScreen() {
               </View>
 
               <Animated.View style={getContextTransitionStyle(assetContextMotion)}>
-                <View style={styles.assetSelectedBlock} accessible accessibilityRole="summary" accessibilityLabel={`${selectedAssetClassSummary.label} value ${selectedAssetClassSummary.value.toFixed(2)} dollars. Profit or loss ${selectedAssetClassSummary.gainLoss >= 0 ? "gain" : "loss"} ${Math.abs(selectedAssetClassSummary.gainLoss).toFixed(2)} dollars.`} accessibilityHint="Selected asset-class summary for value and P/L context.">
+                <View style={styles.assetSelectedBlock} accessibilityRole="summary" accessibilityLabel={`${selectedAssetClassSummary.label} value ${selectedAssetClassSummary.value.toFixed(2)} dollars. Profit or loss ${selectedAssetClassSummary.gainLoss >= 0 ? "gain" : "loss"} ${Math.abs(selectedAssetClassSummary.gainLoss).toFixed(2)} dollars.`} accessibilityHint={Platform.OS === "web" ? undefined : "Selected asset-class summary for value and P/L context."}>
                   <View>
                     <Text style={styles.assetSelectedLabel}>{selectedAssetClassSummary.label}</Text>
                     <Text style={styles.assetSelectedHint}>Allocation context {selectedAssetClassSummary.allocation.toFixed(1)}%</Text>
@@ -721,12 +744,12 @@ export default function DashboardScreen() {
                 </Pressable>
               </View>
               {sessionGuardMessage ? (
-                <Text style={styles.retryHint} accessibilityRole="status" accessibilityLiveRegion="polite">
+                <Text style={styles.retryHint} accessibilityRole="text" accessibilityLiveRegion="polite">
                   {sessionGuardMessage}
                 </Text>
               ) : null}
               {authFeedback ? (
-                <Text style={styles.retryHint} accessibilityRole="status" accessibilityLiveRegion="polite">
+                <Text style={styles.retryHint} accessibilityRole="text" accessibilityLiveRegion="polite">
                   {authFeedback}
                 </Text>
               ) : null}
@@ -746,7 +769,7 @@ export default function DashboardScreen() {
               <Text style={styles.syncWarningBody}>{notificationPreferences.statusMessage ?? "Notification status is idle."}</Text>
 
               {notificationPreferences.pendingPermissionChange ? (
-                <Text style={styles.retryHint} accessibilityRole="status" accessibilityLiveRegion="polite">
+                <Text style={styles.retryHint} accessibilityRole="text" accessibilityLiveRegion="polite">
                   Pending permission change to {notificationPreferences.pendingPermissionChange.requestedPermission} queued at {formatAuditTime(notificationPreferences.pendingPermissionChange.requestedAt)}.
                 </Text>
               ) : null}
@@ -826,7 +849,7 @@ export default function DashboardScreen() {
               </View>
 
               {notificationFeedback ? (
-                <Text style={styles.retryHint} accessibilityRole="status" accessibilityLiveRegion="polite">
+                <Text style={styles.retryHint} accessibilityRole="text" accessibilityLiveRegion="polite">
                   {notificationFeedback}
                 </Text>
               ) : null}
@@ -862,7 +885,7 @@ export default function DashboardScreen() {
                           style={({ pressed }) => [styles.recoveryRetryAction, pressed && !isReducedMotionEnabled ? styles.inlineActionPressed : undefined]}
                           accessibilityRole="button"
                           accessibilityLabel="Open alert status"
-                          accessibilityHint="Navigates to the status screen indicated by this alert."
+                          accessibilityHint={Platform.OS === "web" ? undefined : "Navigates to the status screen indicated by this alert."}
                         >
                           <Text style={styles.recoveryRetryActionText}>Open status</Text>
                         </Pressable>
@@ -877,7 +900,7 @@ export default function DashboardScreen() {
               <GlassCard
                 style={styles.syncWarningCard}
                 accessible
-                accessibilityRole="status"
+                accessibilityRole="text"
                 accessibilityLiveRegion="polite"
                 accessibilityLabel={syncWarningMessage}
                 accessibilityHint="Indicates local transaction writes are queued and will sync after reconnect."
@@ -916,13 +939,13 @@ export default function DashboardScreen() {
                   ]}
                   accessibilityRole="button"
                   accessibilityLabel="Retry failed queued operations"
-                  accessibilityHint="Requeues failed operations and starts deterministic reconnect dispatch."
+                  accessibilityHint={Platform.OS === "web" ? undefined : "Requeues failed operations and starts deterministic reconnect dispatch."}
                   disabled={isOffline || isSyncDispatching}
                 >
                   <Text style={styles.recoveryRetryActionText}>{isSyncDispatching ? "Retry running..." : "Retry failed operations"}</Text>
                 </Pressable>
                 {recoveryFeedback ? (
-                  <Text style={styles.retryHint} accessibilityRole="status" accessibilityLiveRegion="polite">
+                  <Text style={styles.retryHint} accessibilityRole="text" accessibilityLiveRegion="polite">
                     {recoveryFeedback}
                   </Text>
                 ) : null}
@@ -983,17 +1006,17 @@ export default function DashboardScreen() {
                           fill={segment.color}
                           stroke={segment.isSelected ? colors.text : colors.surfaceElevated}
                           strokeWidth={segment.isSelected ? 4 : 2}
-                          onPress={() => setSelectedAssetClass(segment.key)}
-                          accessible
+                          onPress={Platform.OS === "web" ? undefined : () => setSelectedAssetClass(segment.key)}
+                          accessible={Platform.OS === "web" ? undefined : true}
                           accessibilityRole="button"
                           accessibilityLabel={`${segment.label} ${segment.allocation.toFixed(1)} percent${segment.isSelected ? ", selected" : ""}`}
-                          accessibilityHint="Highlights this asset class in the legend and summary block."
+                          accessibilityHint={Platform.OS === "web" ? undefined : "Highlights this asset class in the legend and summary block."}
                         />
                       );
                     })}
                     <Circle cx={110} cy={110} r={45} fill={colors.surfaceElevated} />
                   </Svg>
-                  <View style={styles.pieCenterLabel} pointerEvents="none">
+                  <View style={[styles.pieCenterLabel, styles.pieCenterNoPointerEvents]}>
                     <Text style={styles.pieCenterTitle}>Selected</Text>
                     <Text style={styles.pieCenterValue}>{selectedAssetClassSummary.label}</Text>
                     <Text style={styles.pieCenterPercent}>{selectedAssetClassSummary.allocation.toFixed(1)}%</Text>
@@ -1009,7 +1032,7 @@ export default function DashboardScreen() {
                       accessibilityRole="button"
                       accessibilityState={{ selected: segment.isSelected }}
                       accessibilityLabel={`${segment.label} ${segment.allocation.toFixed(1)} percent${segment.isSelected ? ", selected" : ""}`}
-                      accessibilityHint="Highlights this asset class in the pie chart and summary block."
+                      accessibilityHint={Platform.OS === "web" ? undefined : "Highlights this asset class in the pie chart and summary block."}
                     >
                       <View style={styles.legendMainRow}>
                         <View style={[styles.legendSwatch, { backgroundColor: segment.color }]} />
@@ -1022,7 +1045,7 @@ export default function DashboardScreen() {
                 </View>
               </View>
 
-                <Text style={styles.chartFeedback} accessibilityRole="status" accessibilityLiveRegion="polite">
+                <Text style={styles.chartFeedback} accessibilityRole="text" accessibilityLiveRegion="polite">
                   Highlighted class: {selectedAssetClassSummary.label}. Cue: outlined segment, selected badge text, and row emphasis.
                 </Text>
                 {isReducedMotionEnabled ? <Text style={styles.motionFallbackNote}>Reduced-motion mode: chart reveal and class highlight transitions are instant.</Text> : null}
@@ -1047,7 +1070,7 @@ export default function DashboardScreen() {
                   style={({ pressed }) => [styles.primaryAction, pressed && !isReducedMotionEnabled ? styles.primaryActionPressed : undefined]}
                   accessibilityRole="button"
                   accessibilityLabel={isTransactionFormVisible ? "Hide buy form" : "Show buy form"}
-                  accessibilityHint="Opens or collapses the buy transaction form."
+                  accessibilityHint={Platform.OS === "web" ? undefined : "Opens or collapses the buy transaction form."}
                   hitSlop={8}
                 >
                   <Text style={styles.primaryActionText}>{isTransactionFormVisible ? "Hide form" : "Add buy transaction"}</Text>
@@ -1058,8 +1081,9 @@ export default function DashboardScreen() {
                 {transactions.length === 0 ? (
                   <Text style={styles.transactionEmpty}>No transactions yet. Add a buy entry to begin tracking lots.</Text>
                 ) : (
-                  transactions.map((transaction) => (
-                    <View key={transaction.id} style={styles.transactionRow}>
+                  transactions.map((transaction, index) => (
+                    <AnimatedListItem key={transaction.id} index={index} triggerKey={transactionListMotionTrigger} isReducedMotionEnabled={isReducedMotionEnabled}>
+                      <View style={styles.transactionRow}>
                       {(() => {
                         const syncPresentation = getSyncStatusPresentation(transaction.syncStatus);
 
@@ -1105,7 +1129,8 @@ export default function DashboardScreen() {
                           </>
                         );
                       })()}
-                    </View>
+                      </View>
+                    </AnimatedListItem>
                   ))
                 )}
               </View>
@@ -1114,8 +1139,9 @@ export default function DashboardScreen() {
                 <View style={styles.auditSection}>
                   <Text style={styles.auditTitle}>Audit timeline</Text>
                   <Text style={styles.auditIntro}>Valuation-relevant changes are listed newest first. Sell events include pre and post position snapshots.</Text>
-                  {auditRecords.slice(0, 5).map((record) => (
-                    <View key={record.id} style={styles.auditRow}>
+                  {auditRecords.slice(0, 5).map((record, index) => (
+                    <AnimatedListItem key={record.id} index={index} triggerKey={auditListMotionTrigger} isReducedMotionEnabled={isReducedMotionEnabled}>
+                      <View style={styles.auditRow}>
                       <View style={styles.auditHeaderRow}>
                         <View style={styles.auditOperationBadge}>
                           <Text style={styles.auditOperationBadgeText}>{record.operation.toUpperCase()}</Text>
@@ -1138,7 +1164,8 @@ export default function DashboardScreen() {
                           </View>
                         </View>
                       ) : null}
-                    </View>
+                      </View>
+                    </AnimatedListItem>
                   ))}
                 </View>
               ) : null}
@@ -1209,7 +1236,7 @@ export default function DashboardScreen() {
                     style={({ pressed }) => [styles.saveAction, pressed && !isReducedMotionEnabled ? styles.primaryActionPressed : undefined, isLocalActionPending ? styles.saveActionDisabled : undefined]}
                     accessibilityRole="button"
                     accessibilityLabel={editingTransactionId ? "Save transaction changes" : "Save buy transaction"}
-                    accessibilityHint={editingTransactionId ? "Saves edits and recalculates portfolio totals." : "Persists this buy entry and updates portfolio totals."}
+                    accessibilityHint={Platform.OS === "web" ? undefined : editingTransactionId ? "Saves edits and recalculates portfolio totals." : "Persists this buy entry and updates portfolio totals."}
                     disabled={isLocalActionPending}
                   >
                     {isLocalActionPending ? <ActivityIndicator color={colors.primaryActionText} size="small" /> : null}
@@ -1232,7 +1259,7 @@ export default function DashboardScreen() {
                   ) : null}
 
                   {buyFeedback ? (
-                    <Text style={styles.formFeedback} accessibilityRole="status" accessibilityLiveRegion="polite">
+                    <Text style={styles.formFeedback} accessibilityRole="text" accessibilityLiveRegion="polite">
                       {buyFeedback}
                     </Text>
                   ) : null}
@@ -1314,7 +1341,7 @@ export default function DashboardScreen() {
                   style={({ pressed }) => [styles.primaryAction, pressed && !isReducedMotionEnabled ? styles.primaryActionPressed : undefined]}
                   accessibilityRole="button"
                   accessibilityLabel={isSellFormVisible ? "Hide sell form" : "Show sell form"}
-                  accessibilityHint="Opens or collapses the sell transaction form."
+                  accessibilityHint={Platform.OS === "web" ? undefined : "Opens or collapses the sell transaction form."}
                   hitSlop={8}
                 >
                   <Text style={styles.primaryActionText}>{isSellFormVisible ? "Hide form" : "Add sell transaction"}</Text>
@@ -1325,8 +1352,9 @@ export default function DashboardScreen() {
                 {sellTransactions.length === 0 ? (
                   <Text style={styles.transactionEmpty}>No sell transactions yet. Use this form to capture proceeds and realized gains.</Text>
                 ) : (
-                  sellTransactions.map((transaction) => (
-                    <View key={transaction.id} style={styles.transactionRow}>
+                  sellTransactions.map((transaction, index) => (
+                    <AnimatedListItem key={transaction.id} index={index} triggerKey={sellTransactionListMotionTrigger} isReducedMotionEnabled={isReducedMotionEnabled}>
+                      <View style={styles.transactionRow}>
                       {(() => {
                         const syncPresentation = getSyncStatusPresentation(transaction.syncStatus);
 
@@ -1348,7 +1376,8 @@ export default function DashboardScreen() {
                           </>
                         );
                       })()}
-                    </View>
+                      </View>
+                    </AnimatedListItem>
                   ))
                 )}
               </View>
@@ -1410,7 +1439,7 @@ export default function DashboardScreen() {
                     style={({ pressed }) => [styles.saveAction, pressed && !isReducedMotionEnabled ? styles.primaryActionPressed : undefined, isLocalActionPending ? styles.saveActionDisabled : undefined]}
                     accessibilityRole="button"
                     accessibilityLabel="Save sell transaction"
-                    accessibilityHint="Persists this sell entry and updates realized profit or loss."
+                    accessibilityHint={Platform.OS === "web" ? undefined : "Persists this sell entry and updates realized profit or loss."}
                     disabled={isLocalActionPending}
                   >
                     {isLocalActionPending ? <ActivityIndicator color={colors.primaryActionText} size="small" /> : null}
@@ -1431,7 +1460,7 @@ export default function DashboardScreen() {
                   </Pressable>
 
                   {sellFeedback ? (
-                    <Text style={styles.formFeedback} accessibilityRole="status" accessibilityLiveRegion="polite">
+                    <Text style={styles.formFeedback} accessibilityRole="text" accessibilityLiveRegion="polite">
                       {sellFeedback}
                     </Text>
                   ) : null}
@@ -1561,6 +1590,101 @@ function getRefreshStatusMessage({
   return "Values are current and ready for review.";
 }
 
+function useCountUpValue(value: number, isReducedMotionEnabled: boolean, duration = 540) {
+  const animatedValue = useRef(new Animated.Value(0)).current;
+  const [displayValue, setDisplayValue] = useState(value);
+
+  useEffect(() => {
+    if (isReducedMotionEnabled) {
+      animatedValue.stopAnimation();
+      animatedValue.setValue(value);
+      setDisplayValue(value);
+      return;
+    }
+
+    const listenerId = animatedValue.addListener(({ value: nextValue }) => {
+      setDisplayValue(nextValue);
+    });
+
+    Animated.timing(animatedValue, {
+      toValue: value,
+      duration,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: false
+    }).start();
+
+    return () => {
+      animatedValue.removeListener(listenerId);
+    };
+  }, [animatedValue, duration, isReducedMotionEnabled, value]);
+
+  return displayValue;
+}
+
+function CountUpMoneyText({
+  value,
+  tone = "default",
+  variant = "medium",
+  isReducedMotionEnabled,
+  style
+}: {
+  value: number;
+  tone?: "default" | "gain" | "loss" | "muted" | "primary";
+  variant?: "large" | "medium" | "small";
+  isReducedMotionEnabled: boolean;
+  style?: StyleProp<TextStyle>;
+}) {
+  const displayValue = useCountUpValue(value, isReducedMotionEnabled);
+
+  return (
+    <MoneyText tone={tone} variant={variant} style={style}>
+      {formatCurrencyValue(displayValue)}
+    </MoneyText>
+  );
+}
+
+function CountUpSignedMoneyText({
+  value,
+  tone = "default",
+  variant = "medium",
+  isReducedMotionEnabled,
+  style
+}: {
+  value: number;
+  tone?: "default" | "gain" | "loss" | "muted" | "primary";
+  variant?: "large" | "medium" | "small";
+  isReducedMotionEnabled: boolean;
+  style?: StyleProp<TextStyle>;
+}) {
+  const displayValue = useCountUpValue(value, isReducedMotionEnabled);
+
+  return (
+    <MoneyText tone={tone} variant={variant} style={style}>
+      {formatCurrencySigned(displayValue)}
+    </MoneyText>
+  );
+}
+
+function AnimatedListItem({
+  children,
+  index,
+  triggerKey,
+  isReducedMotionEnabled
+}: {
+  children: ReactNode;
+  index: number;
+  triggerKey: string;
+  isReducedMotionEnabled: boolean;
+}) {
+  const progress = useSettleMotion(`${triggerKey}-${index}`, isReducedMotionEnabled, {
+    delayMs: Math.min(index * 42, 220),
+    durationMs: 300,
+    fromValue: 0
+  });
+
+  return <Animated.View style={getListRevealStyle(progress)}>{children}</Animated.View>;
+}
+
 function SummaryCard({ label, value, numeric = false, accessibilityHint }: { label: string; value: string; numeric?: boolean; accessibilityHint?: string }) {
   return (
     <GlassCard
@@ -1623,7 +1747,7 @@ function AssetTab({ label, selected, onPress, disablePressMotion = false }: { la
       accessibilityRole="tab"
       accessibilityState={{ selected }}
       accessibilityLabel={label}
-      accessibilityHint="Changes the asset-class summary shown below the tab strip."
+      accessibilityHint={Platform.OS === "web" ? undefined : "Changes the asset-class summary shown below the tab strip."}
       hitSlop={8}
       style={({ pressed }) => [styles.assetTab, selected && styles.assetTabSelected, pressed && !disablePressMotion ? styles.assetTabPressed : undefined]}
     >
@@ -1684,8 +1808,19 @@ function formatCurrencyValue(value: number) {
   return `$${value.toLocaleString(undefined, { minimumFractionDigits: 2 })}`;
 }
 
-function useSettleMotion(trigger: number | string, isReducedMotionEnabled: boolean) {
+function useSettleMotion(
+  trigger: number | string,
+  isReducedMotionEnabled: boolean,
+  options?: {
+    delayMs?: number;
+    durationMs?: number;
+    fromValue?: number;
+  }
+) {
   const progress = useMemo(() => new Animated.Value(1), []);
+  const delayMs = options?.delayMs ?? 0;
+  const durationMs = options?.durationMs ?? 260;
+  const fromValue = options?.fromValue ?? 0;
 
   useEffect(() => {
     if (isReducedMotionEnabled) {
@@ -1693,22 +1828,33 @@ function useSettleMotion(trigger: number | string, isReducedMotionEnabled: boole
       return;
     }
 
-    progress.setValue(0);
+    progress.setValue(fromValue);
     Animated.timing(progress, {
       toValue: 1,
-      duration: 260,
+      duration: durationMs,
+      delay: delayMs,
       easing: Easing.out(Easing.cubic),
-      useNativeDriver: true
+      useNativeDriver: Platform.OS !== "web"
     }).start();
-  }, [trigger, isReducedMotionEnabled, progress]);
+  }, [delayMs, durationMs, fromValue, trigger, isReducedMotionEnabled, progress]);
 
   return progress;
 }
 
 function getSettleMotionStyle(progress: Animated.Value) {
   return {
-    opacity: progress.interpolate({ inputRange: [0, 1], outputRange: [0.9, 1] }),
-    transform: [{ scale: progress.interpolate({ inputRange: [0, 1], outputRange: [1.03, 1] }) }]
+    opacity: progress.interpolate({ inputRange: [0, 1], outputRange: [0, 1] }),
+    transform: [
+      { translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [12, 0] }) },
+      { scale: progress.interpolate({ inputRange: [0, 1], outputRange: [0.995, 1] }) }
+    ]
+  };
+}
+
+function getListRevealStyle(progress: Animated.Value) {
+  return {
+    opacity: progress.interpolate({ inputRange: [0, 1], outputRange: [0, 1] }),
+    transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [14, 0] }) }]
   };
 }
 
@@ -1800,6 +1946,24 @@ const styles = StyleSheet.create({
   content: {
     paddingBottom: spacing.xxl,
     gap: spacing.lg
+  },
+  pageHeader: {
+    marginBottom: spacing.lg
+  },
+  pageEyebrow: {
+    color: colors.primaryAction,
+    marginBottom: spacing.xs,
+    ...typography.eyebrow
+  },
+  pageTitle: {
+    color: colors.text,
+    marginBottom: spacing.xs,
+    ...typography.title
+  },
+  pageSubtitle: {
+    color: colors.textMuted,
+    maxWidth: 520,
+    ...typography.body
   },
   kpiRow: {
     gap: spacing.md
@@ -2353,6 +2517,9 @@ const styles = StyleSheet.create({
     position: "absolute",
     alignItems: "center",
     justifyContent: "center"
+  },
+  pieCenterNoPointerEvents: {
+    pointerEvents: "none"
   },
   pieCenterTitle: {
     color: colors.textMuted,

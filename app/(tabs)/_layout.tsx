@@ -55,6 +55,13 @@ export default function TabsLayout() {
           tabBarIcon: ({ color }) => <TabIcon name="time-outline" color={color} />
         }}
       />
+      <Tabs.Screen
+        name="settings"
+        options={{
+          title: "Settings",
+          tabBarIcon: ({ color }) => <TabIcon name="settings-outline" color={color} />
+        }}
+      />
     </Tabs>
   );
 }

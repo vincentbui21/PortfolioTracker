@@ -10,9 +10,10 @@ type ScreenProps = {
   title: string;
   subtitle: string;
   children: ReactNode;
+  showHeader?: boolean;
 };
 
-export function Screen({ eyebrow, title, subtitle, children }: ScreenProps) {
+export function Screen({ eyebrow, title, subtitle, children, showHeader = true }: ScreenProps) {
   const { width } = useWindowDimensions();
   const contentWidth = width >= breakpoints.expanded ? 1100 : width >= breakpoints.tablet ? 840 : undefined;
 
@@ -21,11 +22,13 @@ export function Screen({ eyebrow, title, subtitle, children }: ScreenProps) {
       <View style={styles.container}>
         <View style={[styles.inner, contentWidth ? { maxWidth: contentWidth } : undefined]}>
           <TrustStrip />
-          <View style={styles.header}>
-            <Text style={styles.eyebrow}>{eyebrow}</Text>
-            <Text style={styles.title}>{title}</Text>
-            <Text style={styles.subtitle}>{subtitle}</Text>
-          </View>
+          {showHeader ? (
+            <View style={styles.header}>
+              <Text style={styles.eyebrow}>{eyebrow}</Text>
+              <Text style={styles.title}>{title}</Text>
+              <Text style={styles.subtitle}>{subtitle}</Text>
+            </View>
+          ) : null}
 
           <View style={styles.content}>{children}</View>
         </View>

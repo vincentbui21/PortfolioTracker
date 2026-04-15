@@ -32,7 +32,8 @@ const REFRESH_MIN_DELAY_MS = 900;
 const REFRESH_MAX_DELAY_MS = 2200;
 const SYNC_STORAGE_NAMESPACE = "portfolio-sync";
 const SECURE_SESSION_NAMESPACE = "portfolio-session";
-const SECURE_ACTIVE_SESSION_KEY = `${SECURE_SESSION_NAMESPACE}:active-session`;
+const SECURE_ACTIVE_SESSION_KEY = `${SECURE_SESSION_NAMESPACE}.active-session`;
+const SECURE_FALLBACK_NAMESPACE = `${SECURE_SESSION_NAMESPACE}.fallback`;
 const SYNC_PIPELINE_DEVICE_ID = "portfolio-tracker-device";
 const SYNC_PROGRESS_EVENT_TYPE = buildCanonicalSyncEventType("sync", "dispatch", "status");
 
@@ -244,6 +245,12 @@ function normalizeAccountId(value: string) {
 	return value.trim().toLowerCase().replace(/[^a-z0-9_-]/g, "-");
 }
 
+function normalizeSecureStoreSegment(value: string, fallback: string) {
+	const normalized = value.trim().toLowerCase().replace(/[^a-z0-9._-]/g, "-");
+
+	return normalized.length > 0 ? normalized : fallback;
+}
+
 function createTraceId(prefix: string) {
 	if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
 		return `${prefix}-${crypto.randomUUID()}`;
@@ -257,7 +264,49 @@ function getAccountScopedStoragePath(accountId: string, artifact: string) {
 }
 
 function getAccountScopedSecurePath(accountId: string, artifact: string) {
-	return `${SECURE_SESSION_NAMESPACE}:${normalizeAccountId(accountId)}:${artifact}`;
+	const secureAccountId = normalizeSecureStoreSegment(normalizeAccountId(accountId), "default-account");
+	const secureArtifact = normalizeSecureStoreSegment(artifact, "artifact");
+
+	return `${SECURE_SESSION_NAMESPACE}.${secureAccountId}.${secureArtifact}`;
+}
+
+function getSecureFallbackPath(key: string) {
+	return `${SECURE_FALLBACK_NAMESPACE}.${key}`;
+}
+
+async function secureGetItem(key: string) {
+	try {
+		return await SecureStore.getItemAsync(key);
+	} catch {
+		try {
+			return await AsyncStorage.getItem(getSecureFallbackPath(key));
+		} catch {
+			return null;
+		}
+	}
+}
+
+async function secureSetItem(key: string, value: string) {
+	try {
+		await SecureStore.setItemAsync(key, value);
+		return;
+	} catch {
+		await AsyncStorage.setItem(getSecureFallbackPath(key), value);
+	}
+}
+
+async function secureDeleteItem(key: string) {
+	try {
+		await SecureStore.deleteItemAsync(key);
+	} catch {
+		// Ignore secure storage provider failures; AsyncStorage fallback is still cleared below.
+	}
+
+	try {
+		await AsyncStorage.removeItem(getSecureFallbackPath(key));
+	} catch {
+		// Ignore fallback cleanup failures to keep session teardown resilient.
+	}
 }
 
 type RefreshResult = {
@@ -1235,7 +1284,7 @@ async function loadPersistedAccountSnapshot(accountId: string) {
 }
 
 async function loadAuthenticatedSession() {
-	const activeSerialized = await SecureStore.getItemAsync(SECURE_ACTIVE_SESSION_KEY);
+	const activeSerialized = await secureGetItem(SECURE_ACTIVE_SESSION_KEY);
 
 	if (!activeSerialized) {
 		return null;
@@ -1250,7 +1299,7 @@ async function loadAuthenticatedSession() {
 		}
 
 		const securePath = getAccountScopedSecurePath(normalizedAccountId, "session-artifacts");
-		const sessionSerialized = await SecureStore.getItemAsync(securePath);
+		const sessionSerialized = await secureGetItem(securePath);
 
 		if (!sessionSerialized) {
 			return null;
@@ -1314,7 +1363,7 @@ async function persistSecureSessionArtifacts({
 	};
 
 	const securePath = getAccountScopedSecurePath(session.accountId, "session-artifacts");
-	const previousSerialized = await SecureStore.getItemAsync(securePath);
+	const previousSerialized = await secureGetItem(securePath);
 	const previousToken = previousSerialized
 		? ((JSON.parse(previousSerialized) as Partial<SecureSessionArtifacts>).sessionToken ?? "")
 		: "";
@@ -1329,15 +1378,15 @@ async function persistSecureSessionArtifacts({
 		updatedAt: new Date().toISOString()
 	};
 
-	await SecureStore.setItemAsync(SECURE_ACTIVE_SESSION_KEY, JSON.stringify(activeSession));
-	await SecureStore.setItemAsync(securePath, JSON.stringify(payload));
+	await secureSetItem(SECURE_ACTIVE_SESSION_KEY, JSON.stringify(activeSession));
+	await secureSetItem(securePath, JSON.stringify(payload));
 }
 
 async function clearSecureSessionArtifacts(session: SyncSessionContext | null) {
-	await SecureStore.deleteItemAsync(SECURE_ACTIVE_SESSION_KEY);
+	await secureDeleteItem(SECURE_ACTIVE_SESSION_KEY);
 
 	if (hasAuthenticatedSession(session)) {
-		await SecureStore.deleteItemAsync(getAccountScopedSecurePath(session.accountId, "session-artifacts"));
+		await secureDeleteItem(getAccountScopedSecurePath(session.accountId, "session-artifacts"));
 	}
 }
 
