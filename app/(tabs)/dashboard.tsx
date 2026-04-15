@@ -837,10 +837,10 @@ export default function DashboardScreen() {
                 style={styles.syncWarningCard}
                 accessible
                 accessibilityRole="summary"
-                accessibilityLabel={`${latestCriticalSyncNotifications.length} critical sync alert${latestCriticalSyncNotifications.length === 1 ? "" : "s"} available.`}
-                accessibilityHint="Critical sync alerts include recovery and restore status with quick links to relevant status controls."
+                accessibilityLabel={`${latestCriticalSyncNotifications.length} important alert${latestCriticalSyncNotifications.length === 1 ? "" : "s"} available.`}
+                accessibilityHint="Important alerts include sync recovery, restore status, and milestone notifications with quick links to relevant controls."
               >
-                <Text style={styles.syncWarningTitle}>Critical sync alerts</Text>
+                <Text style={styles.syncWarningTitle}>Important alerts</Text>
                 <View style={styles.transactionList}>
                   {latestCriticalSyncNotifications.map((notification) => (
                     <View key={notification.id} style={styles.transactionRow}>
@@ -861,8 +861,8 @@ export default function DashboardScreen() {
                           }}
                           style={({ pressed }) => [styles.recoveryRetryAction, pressed && !isReducedMotionEnabled ? styles.inlineActionPressed : undefined]}
                           accessibilityRole="button"
-                          accessibilityLabel="Open critical sync status"
-                          accessibilityHint="Navigates to the status screen indicated by this critical alert."
+                          accessibilityLabel="Open alert status"
+                          accessibilityHint="Navigates to the status screen indicated by this alert."
                         >
                           <Text style={styles.recoveryRetryActionText}>Open status</Text>
                         </Pressable>
