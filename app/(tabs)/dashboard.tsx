@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useRouter } from "expo-router";
 
 import { Screen } from "@/src/components/screen";
 import { GlassCard } from "@/src/components/glass-card";
@@ -21,6 +22,7 @@ type GuardedConfirmationState = {
 };
 
 export default function DashboardScreen() {
+  const router = useRouter();
   const { width } = useWindowDimensions();
   const holdings = usePortfolioStore((state) => state.holdings);
   const portfolioName = usePortfolioStore((state) => state.portfolioName);
@@ -63,6 +65,7 @@ export default function DashboardScreen() {
   const setSelectedAssetClass = usePortfolioStore((state) => state.setSelectedAssetClass);
   const assetClassSummaries = usePortfolioStore((state) => state.assetClassSummaries);
   const notificationPreferences = usePortfolioStore((state) => state.notificationPreferences);
+  const criticalSyncNotifications = usePortfolioStore((state) => state.criticalSyncNotifications);
   const setNotificationPermission = usePortfolioStore((state) => state.setNotificationPermission);
   const setNotificationPreferenceEnabled = usePortfolioStore((state) => state.setNotificationPreferenceEnabled);
   const setNotificationChannelEnabled = usePortfolioStore((state) => state.setNotificationChannelEnabled);
@@ -82,6 +85,10 @@ export default function DashboardScreen() {
       .filter((entry) => entry.status !== "success")
       .sort((left, right) => new Date(left.createdAt).getTime() - new Date(right.createdAt).getTime()),
     [guardedOfflineQueue]
+  );
+  const latestCriticalSyncNotifications = useMemo(
+    () => criticalSyncNotifications.slice(0, 3),
+    [criticalSyncNotifications]
   );
   const failedQueueSummary = useMemo(() => {
     const failedBuys = transactions.filter((transaction) => transaction.syncStatus === "failed");
@@ -824,6 +831,47 @@ export default function DashboardScreen() {
                 </Text>
               ) : null}
             </GlassCard>
+
+            {latestCriticalSyncNotifications.length > 0 ? (
+              <GlassCard
+                style={styles.syncWarningCard}
+                accessible
+                accessibilityRole="summary"
+                accessibilityLabel={`${latestCriticalSyncNotifications.length} critical sync alert${latestCriticalSyncNotifications.length === 1 ? "" : "s"} available.`}
+                accessibilityHint="Critical sync alerts include recovery and restore status with quick links to relevant status controls."
+              >
+                <Text style={styles.syncWarningTitle}>Critical sync alerts</Text>
+                <View style={styles.transactionList}>
+                  {latestCriticalSyncNotifications.map((notification) => (
+                    <View key={notification.id} style={styles.transactionRow}>
+                      <View style={styles.transactionRowMeta}>
+                        <View style={styles.transactionRowHeader}>
+                          <Text style={styles.transactionRowTitle}>{notification.title}</Text>
+                          <View style={[styles.transactionSyncBadge, getTransactionSyncBadgeStyle(notification.kind === "sync-failure" || notification.kind === "restore-failed" ? "failed" : "success")]}>
+                            <Text style={[styles.transactionSyncBadgeText, getTransactionSyncBadgeTextStyle(notification.kind === "sync-failure" || notification.kind === "restore-failed" ? "failed" : "success")]}>Important</Text>
+                          </View>
+                        </View>
+                        <Text style={styles.transactionRowDetail}>{notification.message}</Text>
+                        <Text style={styles.transactionRowDetail}>Deep-link target: {notification.deepLink}</Text>
+                      </View>
+                      <View style={styles.transactionRowActions}>
+                        <Pressable
+                          onPress={() => {
+                            router.push(notification.deepLink as never);
+                          }}
+                          style={({ pressed }) => [styles.recoveryRetryAction, pressed && !isReducedMotionEnabled ? styles.inlineActionPressed : undefined]}
+                          accessibilityRole="button"
+                          accessibilityLabel="Open critical sync status"
+                          accessibilityHint="Navigates to the status screen indicated by this critical alert."
+                        >
+                          <Text style={styles.recoveryRetryActionText}>Open status</Text>
+                        </Pressable>
+                      </View>
+                    </View>
+                  ))}
+                </View>
+              </GlassCard>
+            ) : null}
 
             {syncWarningMessage ? (
               <GlassCard

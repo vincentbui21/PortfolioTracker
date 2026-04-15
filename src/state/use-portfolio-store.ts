@@ -86,6 +86,7 @@ type PersistedAccountSnapshot = {
 	unrealizedGainLossBySymbol: Record<string, number>;
 	combinedGainLossBySymbol: Record<string, number>;
 	notificationPreferences: NotificationPreferenceState;
+	criticalSyncNotifications: CriticalSyncNotification[];
 	syncProgressStates: SyncDispatchProgressState[];
 	syncTelemetryRecords: SyncTelemetryRecord[];
 	guardedOfflineQueue: GuardedOfflineQueueEntry[];
@@ -196,6 +197,24 @@ type NotificationPreferenceResult = Promise<
 	| { success: true; message: string; pending: boolean }
 	| { success: false; error: string; guardrail?: { class: "guarded" | "blocked"; requiresConfirmation?: boolean; retryGuidance?: string } }
 >;
+
+type CriticalSyncNotificationKind =
+	| "sync-failure"
+	| "restore-complete"
+	| "restore-failed"
+	| "recovery-started"
+	| "recovery-outcome";
+
+type CriticalSyncNotification = {
+	id: string;
+	kind: CriticalSyncNotificationKind;
+	title: string;
+	message: string;
+	occurredAt: string;
+	deepLink: string;
+	context: Record<string, string | number | boolean | null>;
+	acknowledged: boolean;
+};
 
 function normalizeAccountId(value: string) {
 	return value.trim().toLowerCase().replace(/[^a-z0-9_-]/g, "-");
@@ -626,6 +645,7 @@ function createBaselineAccountSnapshot(selectedAssetClass = portfolioFixtures.se
 		syncProgressStates: [],
 		syncTelemetryRecords: [],
 		notificationPreferences: createDefaultNotificationPreferenceState(),
+		criticalSyncNotifications: [],
 		guardedOfflineQueue: [],
 		selectedAssetClass,
 		assetClassSummaries: portfolioFixtures.assetClassSummaries.map((summary) => ({ ...summary })),
@@ -637,8 +657,7 @@ function createBaselineAccountSnapshot(selectedAssetClass = portfolioFixtures.se
 		isDataStale: false,
 		lastUpdatedAt: now,
 		pendingSyncCount: 0,
-		refreshError: null,
-		syncProgressStates: []
+		refreshError: null
 	};
 }
 
@@ -667,6 +686,7 @@ function normalizePersistedAccountSnapshot(
 		combinedGainLossBySymbol: snapshot.combinedGainLossBySymbol ?? baseline.combinedGainLossBySymbol,
 		selectedAssetClass: snapshot.selectedAssetClass ?? baseline.selectedAssetClass,
 		lastUpdatedAt: snapshot.lastUpdatedAt ?? baseline.lastUpdatedAt,
+		criticalSyncNotifications: snapshot.criticalSyncNotifications ?? baseline.criticalSyncNotifications,
 		syncProgressStates: snapshot.syncProgressStates ?? baseline.syncProgressStates,
 		syncTelemetryRecords: snapshot.syncTelemetryRecords ?? baseline.syncTelemetryRecords,
 		notificationPreferences: snapshot.notificationPreferences ?? baseline.notificationPreferences
@@ -694,6 +714,7 @@ function buildPersistedAccountSnapshot(state: Record<string, any>): PersistedAcc
 		unrealizedGainLossBySymbol: state.unrealizedGainLossBySymbol,
 		combinedGainLossBySymbol: state.combinedGainLossBySymbol,
 		notificationPreferences: state.notificationPreferences,
+		criticalSyncNotifications: state.criticalSyncNotifications,
 		guardedOfflineQueue: state.guardedOfflineQueue,
 		selectedAssetClass: state.selectedAssetClass,
 		assetClassSummaries: state.assetClassSummaries,
@@ -1032,6 +1053,7 @@ function buildGoogleDriveSnapshotArtifact({
 			activities: state.activities,
 			assetClassSummaries: state.assetClassSummaries,
 			notificationPreferences: state.notificationPreferences,
+			criticalSyncNotifications: state.criticalSyncNotifications,
 			syncProgressStates: state.syncProgressStates,
 			syncTelemetryRecords: state.syncTelemetryRecords
 		}
@@ -1833,6 +1855,7 @@ type PortfolioStore = typeof portfolioFixtures & {
 	combinedGainLossBySymbol: Record<string, number>;
 	syncTelemetryRecords: SyncTelemetryRecord[];
 	notificationPreferences: NotificationPreferenceState;
+	criticalSyncNotifications: CriticalSyncNotification[];
 	guardedOfflineQueue: GuardedOfflineQueueEntry[];
 	selectedAssetClass: typeof portfolioFixtures.selectedAssetClass;
 	setLoading: (isLoading: boolean) => void;
@@ -1883,6 +1906,7 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 		combinedGainLossBySymbol: deriveUnrealizedGainLossBySymbol(portfolioFixtures.holdings as PricingAwareHolding[]),
 		syncTelemetryRecords: [],
 		notificationPreferences: createDefaultNotificationPreferenceState(),
+		criticalSyncNotifications: [],
 		guardedOfflineQueue: [],
 		selectedAssetClass: portfolioFixtures.selectedAssetClass,
 		setLoading: (isLoading) => set({ isLoading }),
@@ -1999,9 +2023,23 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 			const integrityIssues = [...integrity.issues, ...metadataIssues];
 
 			if (integrityIssues.length > 0) {
+				const restoreFailedNotification = createCriticalSyncNotification({
+					kind: "restore-failed",
+					message: `Restore verification failed for ${currentState.authSession.accountId}. ${integrityIssues[0]}`,
+					context: {
+						accountId: currentState.authSession.accountId,
+						issueCount: integrityIssues.length,
+						auditRecordsValidated: integrity.auditRecordsValidated
+					}
+				});
+
 				set({
 					sessionGuardMessage: null,
-					refreshError: `Restore verification failed for ${currentState.authSession.accountId}: ${integrityIssues[0]}`
+					refreshError: `Restore verification failed for ${currentState.authSession.accountId}: ${integrityIssues[0]}`,
+					criticalSyncNotifications: appendCriticalSyncNotification({
+						existing: currentState.criticalSyncNotifications,
+						notification: restoreFailedNotification
+					})
 				});
 				return {
 					success: false,
@@ -2016,6 +2054,17 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 					? "device storage"
 					: "Google Drive backup";
 			const conflictOutcome = hybridResolution?.outcome ?? null;
+			const restoreCompleteNotification = createCriticalSyncNotification({
+				kind: "restore-complete",
+				message: `Restore completed for ${currentState.authSession.accountId} from ${restoreSource}. ${integrity.auditRecordsValidated} audit records verified.`,
+				context: {
+					accountId: currentState.authSession.accountId,
+					restoreSource,
+					auditRecordsValidated: integrity.auditRecordsValidated,
+					pendingSyncCount: integrity.recomputedPendingSyncCount,
+					conflictDetected: Boolean(conflictOutcome?.conflictDetected)
+				}
+			});
 
 			set((state) => ({
 				...artifacts,
@@ -2046,7 +2095,11 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 				],
 				pricingStatusMessage: conflictOutcome?.conflictDetected
 					? conflictOutcome.summary
-					: state.pricingStatusMessage
+					: state.pricingStatusMessage,
+				criticalSyncNotifications: appendCriticalSyncNotification({
+					existing: state.criticalSyncNotifications,
+					notification: restoreCompleteNotification
+				})
 			}));
 
 			const refreshedState = get();
@@ -3074,6 +3127,16 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 		const retryStartedAt = new Date();
 		const retryDispatchCycleId = createTraceId("retry-cycle");
 		const retryTraceId = createTraceId("retry-trace");
+		const retryStartedNotification = createCriticalSyncNotification({
+			kind: "recovery-started",
+			message: `Retrying ${retriedCount} recoverable sync operation${retriedCount === 1 ? "" : "s"}${skippedNonRecoverableCount > 0 ? ` while ${skippedNonRecoverableCount} non-recoverable item${skippedNonRecoverableCount === 1 ? " remains" : "s remain"} unchanged.` : "."}`,
+			context: {
+				retriedCount,
+				skippedNonRecoverableCount,
+				totalFailedCount
+			},
+			occurredAt: retryStartedAt.toISOString()
+		});
 
 		set((state) => {
 			const retryTelemetryRecords: SyncTelemetryRecord[] = [];
@@ -3183,6 +3246,10 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 				guardedOfflineQueue: nextGuardedQueue,
 				pendingSyncCount: nextPendingSyncCount,
 				syncTelemetryRecords: [...normalizedRetryTelemetryRecords, ...state.syncTelemetryRecords].slice(0, 400),
+				criticalSyncNotifications: appendCriticalSyncNotification({
+					existing: state.criticalSyncNotifications,
+					notification: retryStartedNotification
+				}),
 				activities: [
 					{
 						id: `activity-${retryStartedAt.getTime()}-dispatch-retry`,
@@ -3654,6 +3721,32 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 				.filter(([, count]) => count > 0)
 				.map(([category, count]) => `${category}:${count}`)
 				.join(", ");
+			const failureNotification = failedCount > 0
+				? createCriticalSyncNotification({
+					kind: "sync-failure",
+					message: `${failedCount} sync operation${failedCount === 1 ? "" : "s"} failed${activeFailureCategories ? ` (${activeFailureCategories})` : ""}. Use Retry failed operations from dashboard sync recovery controls.`,
+					context: {
+						failedCount,
+						successCount,
+						repeatedFailureCount,
+						categories: activeFailureCategories || "none"
+					},
+					occurredAt: finishedAt.toISOString()
+				})
+				: null;
+			const recoveryOutcomeNotification = recoveredCount > 0
+				? createCriticalSyncNotification({
+					kind: "recovery-outcome",
+					message: `${recoveredCount} previously failed operation${recoveredCount === 1 ? " was" : "s were"} recovered after retry.` +
+						(failedCount > 0 ? ` ${failedCount} operation${failedCount === 1 ? " remains" : "s remain"} failed.` : ""),
+					context: {
+						recoveredCount,
+						remainingFailedCount: failedCount,
+						successCount
+					},
+					occurredAt: finishedAt.toISOString()
+				})
+				: null;
 
 			set((state) => ({
 				isSyncDispatching: false,
@@ -3676,6 +3769,11 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 					},
 					...state.activities
 				],
+				criticalSyncNotifications: [
+					...(failureNotification ? [failureNotification] : []),
+					...(recoveryOutcomeNotification ? [recoveryOutcomeNotification] : []),
+					...state.criticalSyncNotifications
+				].slice(0, 50),
 				lastUpdatedAt: finishedAt.toISOString()
 			}));
 
@@ -3900,4 +3998,64 @@ function applyPendingNotificationPermissionChange({
 		pendingPermissionChange: null,
 		statusMessage: `Pending notification permission change applied: ${appliedPermission}. ${nextState.statusMessage ?? ""}`.trim()
 	};
+}
+
+function createCriticalSyncNotification({
+	kind,
+	message,
+	context,
+	occurredAt
+}: {
+	kind: CriticalSyncNotificationKind;
+	message: string;
+	context: Record<string, string | number | boolean | null>;
+	occurredAt?: string;
+}): CriticalSyncNotification {
+	const timestamp = occurredAt ?? new Date().toISOString();
+
+	const metadataByKind: Record<CriticalSyncNotificationKind, { title: string; deepLink: string }> = {
+		"sync-failure": {
+			title: "Critical sync failure",
+			deepLink: "/(tabs)/dashboard?focus=sync-recovery"
+		},
+		"restore-complete": {
+			title: "Restore completed",
+			deepLink: "/(tabs)/dashboard?focus=restore-status"
+		},
+		"restore-failed": {
+			title: "Restore failed",
+			deepLink: "/(tabs)/dashboard?focus=restore-status"
+		},
+		"recovery-started": {
+			title: "Recovery retry started",
+			deepLink: "/(tabs)/dashboard?focus=sync-recovery"
+		},
+		"recovery-outcome": {
+			title: "Recovery outcome update",
+			deepLink: "/(tabs)/dashboard?focus=sync-recovery"
+		}
+	};
+
+	const metadata = metadataByKind[kind];
+
+	return {
+		id: createTraceId("critical-sync"),
+		kind,
+		title: metadata.title,
+		message,
+		occurredAt: timestamp,
+		deepLink: metadata.deepLink,
+		context,
+		acknowledged: false
+	};
+}
+
+function appendCriticalSyncNotification({
+	existing,
+	notification
+}: {
+	existing: CriticalSyncNotification[];
+	notification: CriticalSyncNotification;
+}) {
+	return [notification, ...existing].slice(0, 50);
 }
