@@ -86,6 +86,7 @@ type PersistedAccountSnapshot = {
 	unrealizedGainLossBySymbol: Record<string, number>;
 	combinedGainLossBySymbol: Record<string, number>;
 	syncProgressStates: SyncDispatchProgressState[];
+	syncTelemetryRecords: SyncTelemetryRecord[];
 	guardedOfflineQueue: GuardedOfflineQueueEntry[];
 	selectedAssetClass: typeof portfolioFixtures.selectedAssetClass;
 	assetClassSummaries: typeof portfolioFixtures.assetClassSummaries;
@@ -112,6 +113,25 @@ type SyncDispatchProgressState = {
 	errorCode?: string;
 };
 
+type SyncFailureCategory = "network" | "auth" | "validation" | "conflict" | "timeout" | "unknown";
+
+type SyncTelemetryRecord = {
+	id: string;
+	traceId: string;
+	dispatchCycleId: string;
+	operationId: string;
+	operationKind: DispatchableQueueOperation["kind"];
+	status: CanonicalSyncEventStatus;
+	errorCategory?: SyncFailureCategory;
+	retryable: boolean;
+	errorCode?: string;
+	errorMessage?: string;
+	attempt: number;
+	occurredAt: string;
+	queueDepth: number;
+	remainingPending: number;
+};
+
 type RestoreIntegrityReport = {
 	passed: boolean;
 	issues: string[];
@@ -135,8 +155,23 @@ type HybridConflictResolutionResult = {
 	outcome: HybridConflictOutcome;
 };
 
+type ClassifiedSyncError = {
+	category: SyncFailureCategory;
+	code: string;
+	message: string;
+	retryable: boolean;
+};
+
 function normalizeAccountId(value: string) {
 	return value.trim().toLowerCase().replace(/[^a-z0-9_-]/g, "-");
+}
+
+function createTraceId(prefix: string) {
+	if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+		return `${prefix}-${crypto.randomUUID()}`;
+	}
+
+	return `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
 }
 
 function getAccountScopedStoragePath(accountId: string, artifact: string) {
@@ -554,6 +589,7 @@ function createBaselineAccountSnapshot(selectedAssetClass = portfolioFixtures.se
 		unrealizedGainLossBySymbol: deriveUnrealizedGainLossBySymbol(portfolioFixtures.holdings as PricingAwareHolding[]),
 		combinedGainLossBySymbol: deriveUnrealizedGainLossBySymbol(portfolioFixtures.holdings as PricingAwareHolding[]),
 		syncProgressStates: [],
+		syncTelemetryRecords: [],
 		guardedOfflineQueue: [],
 		selectedAssetClass,
 		assetClassSummaries: portfolioFixtures.assetClassSummaries.map((summary) => ({ ...summary })),
@@ -595,7 +631,8 @@ function normalizePersistedAccountSnapshot(
 		combinedGainLossBySymbol: snapshot.combinedGainLossBySymbol ?? baseline.combinedGainLossBySymbol,
 		selectedAssetClass: snapshot.selectedAssetClass ?? baseline.selectedAssetClass,
 		lastUpdatedAt: snapshot.lastUpdatedAt ?? baseline.lastUpdatedAt,
-		syncProgressStates: snapshot.syncProgressStates ?? baseline.syncProgressStates
+		syncProgressStates: snapshot.syncProgressStates ?? baseline.syncProgressStates,
+		syncTelemetryRecords: snapshot.syncTelemetryRecords ?? baseline.syncTelemetryRecords
 	};
 }
 
@@ -631,7 +668,8 @@ function buildPersistedAccountSnapshot(state: Record<string, any>): PersistedAcc
 		lastUpdatedAt: state.lastUpdatedAt,
 		pendingSyncCount: state.pendingSyncCount,
 		refreshError: state.refreshError,
-		syncProgressStates: state.syncProgressStates
+		syncProgressStates: state.syncProgressStates,
+		syncTelemetryRecords: state.syncTelemetryRecords
 	}, state.selectedAssetClass);
 }
 
@@ -955,7 +993,8 @@ function buildGoogleDriveSnapshotArtifact({
 			auditRecords: state.auditRecords,
 			activities: state.activities,
 			assetClassSummaries: state.assetClassSummaries,
-			syncProgressStates: state.syncProgressStates
+			syncProgressStates: state.syncProgressStates,
+			syncTelemetryRecords: state.syncTelemetryRecords
 		}
 	};
 }
@@ -1753,6 +1792,7 @@ type PortfolioStore = typeof portfolioFixtures & {
 	combinedGainLossPercent: number;
 	unrealizedGainLossBySymbol: Record<string, number>;
 	combinedGainLossBySymbol: Record<string, number>;
+	syncTelemetryRecords: SyncTelemetryRecord[];
 	guardedOfflineQueue: GuardedOfflineQueueEntry[];
 	selectedAssetClass: typeof portfolioFixtures.selectedAssetClass;
 	setLoading: (isLoading: boolean) => void;
@@ -1795,6 +1835,7 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 		combinedGainLossPercent: portfolioFixtures.overallGainLossPercent,
 		unrealizedGainLossBySymbol: deriveUnrealizedGainLossBySymbol(portfolioFixtures.holdings as PricingAwareHolding[]),
 		combinedGainLossBySymbol: deriveUnrealizedGainLossBySymbol(portfolioFixtures.holdings as PricingAwareHolding[]),
+		syncTelemetryRecords: [],
 		guardedOfflineQueue: [],
 		selectedAssetClass: portfolioFixtures.selectedAssetClass,
 		setLoading: (isLoading) => set({ isLoading }),
@@ -2735,53 +2776,177 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 			};
 		}
 
+		const latestFailureByOperation = getLatestFailedTelemetryByOperation(stateBeforeRetry.syncTelemetryRecords);
+
 		const failedBuyCount = stateBeforeRetry.transactions.filter((transaction) => transaction.syncStatus === "failed").length;
 		const failedSellCount = stateBeforeRetry.sellTransactions.filter((transaction) => transaction.syncStatus === "failed").length;
 		const failedGuardedCount = stateBeforeRetry.guardedOfflineQueue.filter((entry) => entry.status === "failed").length;
-		const retriedCount = failedBuyCount + failedSellCount + failedGuardedCount;
+		const totalFailedCount = failedBuyCount + failedSellCount + failedGuardedCount;
+
+		const recoverableBuyCount = stateBeforeRetry.transactions.filter((transaction) => {
+			if (transaction.syncStatus !== "failed") {
+				return false;
+			}
+
+			const key = getOperationTraceKey("buy", transaction.id);
+			return isRecoverableFailure(latestFailureByOperation.get(key));
+		}).length;
+		const recoverableSellCount = stateBeforeRetry.sellTransactions.filter((transaction) => {
+			if (transaction.syncStatus !== "failed") {
+				return false;
+			}
+
+			const key = getOperationTraceKey("sell", transaction.id);
+			return isRecoverableFailure(latestFailureByOperation.get(key));
+		}).length;
+		const recoverableGuardedCount = stateBeforeRetry.guardedOfflineQueue.filter((entry) => {
+			if (entry.status !== "failed") {
+				return false;
+			}
+
+			const key = getOperationTraceKey("guarded", entry.id);
+			return isRecoverableFailure(latestFailureByOperation.get(key));
+		}).length;
+
+		const retriedCount = recoverableBuyCount + recoverableSellCount + recoverableGuardedCount;
+		const skippedNonRecoverableCount = Math.max(totalFailedCount - retriedCount, 0);
 
 		if (retriedCount === 0) {
 			return {
 				success: false,
-				message: "No failed queued operations to retry.",
+				message: totalFailedCount > 0
+					? "Failed operations are currently non-recoverable. Resolve root cause before retrying."
+					: "No failed queued operations to retry.",
 				retriedCount: 0
 			};
 		}
 
 		const retryStartedAt = new Date();
+		const retryDispatchCycleId = createTraceId("retry-cycle");
+		const retryTraceId = createTraceId("retry-trace");
 
 		set((state) => {
-			const nextTransactions = state.transactions.map((transaction) =>
-				transaction.syncStatus === "failed"
-					? { ...transaction, syncStatus: "pending" as const }
-					: transaction
-			);
-			const nextSellTransactions = state.sellTransactions.map((transaction) =>
-				transaction.syncStatus === "failed"
-					? { ...transaction, syncStatus: "pending" as const }
-					: transaction
-			);
-			const nextGuardedQueue = state.guardedOfflineQueue.map((entry) =>
-				entry.status === "failed"
-					? { ...entry, status: "pending" as const }
-					: entry
-			);
+			const retryTelemetryRecords: SyncTelemetryRecord[] = [];
+			const nextTransactions = state.transactions.map((transaction) => {
+				if (transaction.syncStatus !== "failed") {
+					return transaction;
+				}
+
+				const key = getOperationTraceKey("buy", transaction.id);
+				const latestFailure = latestFailureByOperation.get(key);
+
+				if (!isRecoverableFailure(latestFailure)) {
+					return transaction;
+				}
+
+				retryTelemetryRecords.push({
+					id: createTraceId("telemetry"),
+					traceId: retryTraceId,
+					dispatchCycleId: retryDispatchCycleId,
+					operationId: transaction.id,
+					operationKind: "buy",
+					status: "pending",
+					errorCategory: latestFailure?.errorCategory,
+					retryable: true,
+					errorCode: latestFailure?.errorCode,
+					errorMessage: latestFailure?.errorMessage,
+					attempt: (latestFailure?.attempt ?? 0) + 1,
+					occurredAt: retryStartedAt.toISOString(),
+					queueDepth: retriedCount,
+					remainingPending: 0
+				});
+
+				return { ...transaction, syncStatus: "pending" as const };
+			});
+			const nextSellTransactions = state.sellTransactions.map((transaction) => {
+				if (transaction.syncStatus !== "failed") {
+					return transaction;
+				}
+
+				const key = getOperationTraceKey("sell", transaction.id);
+				const latestFailure = latestFailureByOperation.get(key);
+
+				if (!isRecoverableFailure(latestFailure)) {
+					return transaction;
+				}
+
+				retryTelemetryRecords.push({
+					id: createTraceId("telemetry"),
+					traceId: retryTraceId,
+					dispatchCycleId: retryDispatchCycleId,
+					operationId: transaction.id,
+					operationKind: "sell",
+					status: "pending",
+					errorCategory: latestFailure?.errorCategory,
+					retryable: true,
+					errorCode: latestFailure?.errorCode,
+					errorMessage: latestFailure?.errorMessage,
+					attempt: (latestFailure?.attempt ?? 0) + 1,
+					occurredAt: retryStartedAt.toISOString(),
+					queueDepth: retriedCount,
+					remainingPending: 0
+				});
+
+				return { ...transaction, syncStatus: "pending" as const };
+			});
+			const nextGuardedQueue = state.guardedOfflineQueue.map((entry) => {
+				if (entry.status !== "failed") {
+					return entry;
+				}
+
+				const key = getOperationTraceKey("guarded", entry.id);
+				const latestFailure = latestFailureByOperation.get(key);
+
+				if (!isRecoverableFailure(latestFailure)) {
+					return entry;
+				}
+
+				retryTelemetryRecords.push({
+					id: createTraceId("telemetry"),
+					traceId: retryTraceId,
+					dispatchCycleId: retryDispatchCycleId,
+					operationId: entry.id,
+					operationKind: "guarded",
+					status: "pending",
+					errorCategory: latestFailure?.errorCategory,
+					retryable: true,
+					errorCode: latestFailure?.errorCode,
+					errorMessage: latestFailure?.errorMessage,
+					attempt: (latestFailure?.attempt ?? 0) + 1,
+					occurredAt: retryStartedAt.toISOString(),
+					queueDepth: retriedCount,
+					remainingPending: 0
+				});
+
+				return { ...entry, status: "pending" as const };
+			});
+
+			const nextPendingSyncCount = countPendingSyncItems(nextTransactions, nextSellTransactions, nextGuardedQueue);
+			const normalizedRetryTelemetryRecords = retryTelemetryRecords.map((record) => ({
+				...record,
+				remainingPending: nextPendingSyncCount
+			}));
 
 			return {
 				transactions: nextTransactions,
 				sellTransactions: nextSellTransactions,
 				guardedOfflineQueue: nextGuardedQueue,
-				pendingSyncCount: countPendingSyncItems(nextTransactions, nextSellTransactions, nextGuardedQueue),
+				pendingSyncCount: nextPendingSyncCount,
+				syncTelemetryRecords: [...normalizedRetryTelemetryRecords, ...state.syncTelemetryRecords].slice(0, 400),
 				activities: [
 					{
 						id: `activity-${retryStartedAt.getTime()}-dispatch-retry`,
 						title: retriedCount === 1 ? "Retry started for failed queued write" : "Retry started for failed queued writes",
-						detail: `Retrying ${retriedCount} failed operation${retriedCount === 1 ? "" : "s"} while preserving already synced writes.`,
+						detail: skippedNonRecoverableCount > 0
+							? `Retrying ${retriedCount} recoverable failed operation${retriedCount === 1 ? "" : "s"}; ${skippedNonRecoverableCount} non-recoverable operation${skippedNonRecoverableCount === 1 ? " was" : "s were"} left unchanged to prevent status regression.`
+							: `Retrying ${retriedCount} failed operation${retriedCount === 1 ? "" : "s"} while preserving already synced writes.`,
 						timestamp: formatRelativeTimestamp(retryStartedAt)
 					},
 					...state.activities
 				],
-				refreshError: null,
+				refreshError: skippedNonRecoverableCount > 0
+					? `${skippedNonRecoverableCount} failed operation${skippedNonRecoverableCount === 1 ? "" : "s"} are non-recoverable and require manual resolution before retry.`
+					: null,
 				isDataStale: true,
 				lastUpdatedAt: retryStartedAt.toISOString()
 			};
@@ -2893,16 +3058,45 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 		void (async () => {
 			let successCount = 0;
 			let failedCount = 0;
+			let recoveredCount = 0;
+			const failureCategoryCounts: Record<SyncFailureCategory, number> = {
+				network: 0,
+				auth: 0,
+				validation: 0,
+				conflict: 0,
+				timeout: 0,
+				unknown: 0
+			};
+			const dispatchTraceId = createTraceId("dispatch-trace");
+			const dispatchCycleId = createTraceId("dispatch-cycle");
 			const authSession = get().authSession;
+			const attemptByOperation = new Map<string, number>();
+
+			for (const telemetry of get().syncTelemetryRecords) {
+				const key = getOperationTraceKey(telemetry.operationKind, telemetry.operationId);
+
+				if (!attemptByOperation.has(key)) {
+					attemptByOperation.set(key, telemetry.attempt);
+				}
+			}
 
 			const publishProgress = async (
 				operation: DispatchableQueueOperation,
 				status: CanonicalSyncEventStatus,
 				message: string,
-				error?: { code: string; message: string; retryable: boolean }
+				error?: { code: string; message: string; retryable: boolean },
+				classifiedError?: ClassifiedSyncError
 			) => {
 				if (!hasAuthenticatedSession(authSession)) {
 					return;
+				}
+
+				const operationKey = getOperationTraceKey(operation.kind, operation.id);
+				const previousAttempt = attemptByOperation.get(operationKey) ?? 0;
+				const attempt = status === "pending" ? previousAttempt + 1 : Math.max(previousAttempt, 1);
+
+				if (status === "pending") {
+					attemptByOperation.set(operationKey, attempt);
 				}
 
 				const event = buildDispatchProgressEvent({
@@ -2913,9 +3107,30 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 					error
 				});
 
-				set((state) => ({
-					syncProgressStates: [convertEventToProgressState(event), ...state.syncProgressStates].slice(0, 120)
-				}));
+				set((state) => {
+					const remainingPending = countPendingSyncItems(state.transactions, state.sellTransactions, state.guardedOfflineQueue);
+					const telemetryRecord: SyncTelemetryRecord = {
+						id: createTraceId("telemetry"),
+						traceId: dispatchTraceId,
+						dispatchCycleId,
+						operationId: operation.id,
+						operationKind: operation.kind,
+						status,
+						errorCategory: classifiedError?.category,
+						retryable: classifiedError?.retryable ?? error?.retryable ?? true,
+						errorCode: classifiedError?.code ?? error?.code,
+						errorMessage: classifiedError?.message ?? error?.message,
+						attempt,
+						occurredAt: event.occurredAt,
+						queueDepth: queue.length,
+						remainingPending
+					};
+
+					return {
+						syncProgressStates: [convertEventToProgressState(event), ...state.syncProgressStates].slice(0, 120),
+						syncTelemetryRecords: [telemetryRecord, ...state.syncTelemetryRecords].slice(0, 400)
+					};
+				});
 
 				await appendGoogleDriveSyncProgressLog({
 					session: authSession,
@@ -3066,9 +3281,18 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 					}
 
 					successCount += 1;
+					const operationKey = getOperationTraceKey(operation.kind, operation.id);
+					const attempt = attemptByOperation.get(operationKey) ?? 1;
+
+					if (attempt > 1) {
+						recoveredCount += 1;
+					}
+
 					await publishProgress(operation, "success", `Synced ${operation.kind} operation for ${operation.symbol}.`);
-				} catch {
+				} catch (error) {
 					failedCount += 1;
+					const classifiedError = classifySyncError(error);
+					failureCategoryCounts[classifiedError.category] += 1;
 
 					set((state) => {
 						if (operation.kind === "buy") {
@@ -3109,11 +3333,17 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 						};
 					});
 
-					await publishProgress(operation, "failed", `Sync failed for ${operation.kind} operation on ${operation.symbol}.`, {
-						code: "SYNC_DISPATCH_FAILED",
-						message: `Operation ${operation.id} failed during dispatch.`,
-						retryable: true
-					});
+					await publishProgress(
+						operation,
+						"failed",
+						`Sync failed for ${operation.kind} operation on ${operation.symbol}. Category: ${classifiedError.category}.`,
+						{
+							code: classifiedError.code,
+							message: classifiedError.message,
+							retryable: classifiedError.retryable
+						},
+						classifiedError
+					);
 				}
 			}
 
@@ -3124,6 +3354,18 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 				stateAfterDispatch.sellTransactions,
 				stateAfterDispatch.guardedOfflineQueue
 			);
+			const repeatedFailureByOperation = stateAfterDispatch.syncTelemetryRecords
+				.filter((record) => record.status === "failed")
+				.reduce<Record<string, number>>((summary, record) => {
+					const key = getOperationTraceKey(record.operationKind, record.operationId);
+					summary[key] = (summary[key] ?? 0) + 1;
+					return summary;
+				}, {});
+			const repeatedFailureCount = Object.values(repeatedFailureByOperation).filter((count) => count >= 2).length;
+			const activeFailureCategories = Object.entries(failureCategoryCounts)
+				.filter(([, count]) => count > 0)
+				.map(([category, count]) => `${category}:${count}`)
+				.join(", ");
 
 			set((state) => ({
 				isSyncDispatching: false,
@@ -3140,8 +3382,8 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 						title: failedCount > 0 ? "Queued dispatch completed with failures" : "Queued dispatch completed",
 						detail:
 							failedCount > 0
-								? `${successCount} write${successCount === 1 ? "" : "s"} synced, ${failedCount} failed.`
-								: `${successCount} queued write${successCount === 1 ? "" : "s"} synced successfully in deterministic order.`,
+								? `${successCount} write${successCount === 1 ? "" : "s"} synced, ${failedCount} failed${recoveredCount > 0 ? `, ${recoveredCount} recovered on retry` : ""}.${activeFailureCategories ? ` Categories ${activeFailureCategories}.` : ""}${repeatedFailureCount > 0 ? ` ${repeatedFailureCount} operation${repeatedFailureCount === 1 ? " has" : "s have"} repeated failures.` : ""}`
+								: `${successCount} queued write${successCount === 1 ? "" : "s"} synced successfully in deterministic order${recoveredCount > 0 ? ` with ${recoveredCount} recovery outcome${recoveredCount === 1 ? "" : "s"}` : ""}.`,
 						timestamp: formatRelativeTimestamp(finishedAt)
 					},
 					...state.activities
@@ -3193,4 +3435,72 @@ export async function bootstrapPortfolioStore() {
 		sessionGuardMessage: null,
 		isLoading: false
 	});
+}
+
+function getOperationTraceKey(operationKind: DispatchableQueueOperation["kind"], operationId: string) {
+	return `${operationKind}:${operationId}`;
+}
+
+function classifySyncError(error: unknown): ClassifiedSyncError {
+	const fallback: ClassifiedSyncError = {
+		category: "unknown",
+		code: "SYNC_DISPATCH_FAILED",
+		message: "Unknown sync dispatch failure.",
+		retryable: true
+	};
+
+	if (error == null) {
+		return fallback;
+	}
+
+	const message = error instanceof Error ? error.message : String(error);
+	const normalized = message.toLowerCase();
+
+	if (normalized.includes("timeout")) {
+		return { category: "timeout", code: "SYNC_TIMEOUT", message, retryable: true };
+	}
+
+	if (normalized.includes("network") || normalized.includes("offline") || normalized.includes("connect")) {
+		return { category: "network", code: "SYNC_NETWORK_ERROR", message, retryable: true };
+	}
+
+	if (normalized.includes("auth") || normalized.includes("token") || normalized.includes("forbidden") || normalized.includes("unauthorized")) {
+		return { category: "auth", code: "SYNC_AUTH_ERROR", message, retryable: false };
+	}
+
+	if (normalized.includes("validation") || normalized.includes("schema") || normalized.includes("invalid")) {
+		return { category: "validation", code: "SYNC_VALIDATION_ERROR", message, retryable: false };
+	}
+
+	if (normalized.includes("conflict")) {
+		return { category: "conflict", code: "SYNC_CONFLICT", message, retryable: true };
+	}
+
+	return fallback;
+}
+
+function isRecoverableFailure(record: SyncTelemetryRecord | undefined) {
+	if (!record) {
+		return false;
+	}
+
+	return record.status === "failed" && record.retryable;
+}
+
+function getLatestFailedTelemetryByOperation(records: SyncTelemetryRecord[]) {
+	const latestByOperation = new Map<string, SyncTelemetryRecord>();
+
+	for (const record of records) {
+		if (record.status !== "failed") {
+			continue;
+		}
+
+		const key = getOperationTraceKey(record.operationKind, record.operationId);
+
+		if (!latestByOperation.has(key)) {
+			latestByOperation.set(key, record);
+		}
+	}
+
+	return latestByOperation;
 }
