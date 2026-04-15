@@ -11,6 +11,17 @@ import {
 	type TransactionAuditRecord,
 	type TransactionPositionSnapshot
 } from "@/src/data/portfolio-fixtures";
+import {
+	appendGoogleDriveChangeLog,
+	writeGoogleDriveSnapshotArtifact,
+	type SyncBackupSnapshotArtifact
+} from "@/src/data/remote/google-drive-backup";
+import {
+	buildCanonicalSyncEventType,
+	createCanonicalSyncEvent,
+	type CanonicalSyncEvent,
+	type CanonicalSyncEventStatus
+} from "@/src/data/sync-event-contract";
 import { fetchMarketQuotes, summarizeQuoteHealth, type MarketQuote, type MarketQuoteStatus } from "@/src/data/remote/market-pricing";
 
 const REFRESH_FAILURE_RATE = 0.3;
@@ -19,6 +30,8 @@ const REFRESH_MAX_DELAY_MS = 2200;
 const SYNC_STORAGE_NAMESPACE = "portfolio-sync";
 const SECURE_SESSION_NAMESPACE = "portfolio-session";
 const SECURE_ACTIVE_SESSION_KEY = `${SECURE_SESSION_NAMESPACE}:active-session`;
+const SYNC_PIPELINE_DEVICE_ID = "portfolio-tracker-device";
+const SYNC_PROGRESS_EVENT_TYPE = buildCanonicalSyncEventType("sync", "dispatch", "status");
 
 type SyncSessionContext = {
 	accountId: string;
@@ -70,6 +83,7 @@ type PersistedAccountSnapshot = {
 	combinedGainLossPercent: number;
 	unrealizedGainLossBySymbol: Record<string, number>;
 	combinedGainLossBySymbol: Record<string, number>;
+	syncProgressStates: SyncDispatchProgressState[];
 	guardedOfflineQueue: GuardedOfflineQueueEntry[];
 	selectedAssetClass: typeof portfolioFixtures.selectedAssetClass;
 	assetClassSummaries: typeof portfolioFixtures.assetClassSummaries;
@@ -82,6 +96,18 @@ type PersistedAccountSnapshot = {
 	lastUpdatedAt: string | null;
 	pendingSyncCount: number;
 	refreshError: string | null;
+};
+
+type SyncDispatchProgressState = {
+	eventId: string;
+	idempotencyKey: string;
+	eventType: string;
+	operationId: string;
+	operationKind: DispatchableQueueOperation["kind"];
+	status: CanonicalSyncEventStatus;
+	message: string;
+	occurredAt: string;
+	errorCode?: string;
 };
 
 function normalizeAccountId(value: string) {
@@ -502,6 +528,7 @@ function createBaselineAccountSnapshot(selectedAssetClass = portfolioFixtures.se
 		combinedGainLossPercent: portfolioFixtures.overallGainLossPercent,
 		unrealizedGainLossBySymbol: deriveUnrealizedGainLossBySymbol(portfolioFixtures.holdings as PricingAwareHolding[]),
 		combinedGainLossBySymbol: deriveUnrealizedGainLossBySymbol(portfolioFixtures.holdings as PricingAwareHolding[]),
+		syncProgressStates: [],
 		guardedOfflineQueue: [],
 		selectedAssetClass,
 		assetClassSummaries: portfolioFixtures.assetClassSummaries.map((summary) => ({ ...summary })),
@@ -513,7 +540,8 @@ function createBaselineAccountSnapshot(selectedAssetClass = portfolioFixtures.se
 		isDataStale: false,
 		lastUpdatedAt: now,
 		pendingSyncCount: 0,
-		refreshError: null
+		refreshError: null,
+		syncProgressStates: []
 	};
 }
 
@@ -541,7 +569,8 @@ function normalizePersistedAccountSnapshot(
 		unrealizedGainLossBySymbol: snapshot.unrealizedGainLossBySymbol ?? baseline.unrealizedGainLossBySymbol,
 		combinedGainLossBySymbol: snapshot.combinedGainLossBySymbol ?? baseline.combinedGainLossBySymbol,
 		selectedAssetClass: snapshot.selectedAssetClass ?? baseline.selectedAssetClass,
-		lastUpdatedAt: snapshot.lastUpdatedAt ?? baseline.lastUpdatedAt
+		lastUpdatedAt: snapshot.lastUpdatedAt ?? baseline.lastUpdatedAt,
+		syncProgressStates: snapshot.syncProgressStates ?? baseline.syncProgressStates
 	};
 }
 
@@ -576,8 +605,171 @@ function buildPersistedAccountSnapshot(state: Record<string, any>): PersistedAcc
 		isDataStale: state.isDataStale,
 		lastUpdatedAt: state.lastUpdatedAt,
 		pendingSyncCount: state.pendingSyncCount,
-		refreshError: state.refreshError
+		refreshError: state.refreshError,
+		syncProgressStates: state.syncProgressStates
 	}, state.selectedAssetClass);
+}
+
+function buildGoogleDriveSnapshotArtifact({
+	accountId,
+	state
+}: {
+	accountId: string;
+	state: Record<string, any>;
+}): SyncBackupSnapshotArtifact {
+	return {
+		accountId,
+		capturedAt: new Date().toISOString(),
+		portfolioName: state.portfolioName,
+		lastUpdatedAt: state.lastUpdatedAt,
+		pendingSyncCount: state.pendingSyncCount,
+		transactionsCount: state.transactions.length,
+		sellTransactionsCount: state.sellTransactions.length,
+		guardedQueueCount: state.guardedOfflineQueue.length,
+		auditRecordsCount: state.auditRecords.length,
+		data: {
+			holdings: state.holdings,
+			transactions: state.transactions,
+			sellTransactions: state.sellTransactions,
+			guardedOfflineQueue: state.guardedOfflineQueue,
+			auditRecords: state.auditRecords,
+			activities: state.activities,
+			assetClassSummaries: state.assetClassSummaries,
+			syncProgressStates: state.syncProgressStates
+		}
+	};
+}
+
+async function persistGoogleDriveBackupSnapshot({
+	session,
+	state
+}: {
+	session: SyncSessionContext | null;
+	state: Record<string, any>;
+}) {
+	if (!hasAuthenticatedSession(session)) {
+		return;
+	}
+
+	const snapshot = buildGoogleDriveSnapshotArtifact({
+		accountId: session.accountId,
+		state
+	});
+
+	await writeGoogleDriveSnapshotArtifact({
+		accountId: session.accountId,
+		snapshot
+	});
+}
+
+async function appendGoogleDriveSyncProgressLog({
+	session,
+	event
+}: {
+	session: SyncSessionContext | null;
+	event: CanonicalSyncEvent;
+}) {
+	if (!hasAuthenticatedSession(session)) {
+		return;
+	}
+
+	await appendGoogleDriveChangeLog({
+		accountId: session.accountId,
+		event
+	});
+}
+
+function normalizeSyncingEntriesForReconnect(state: {
+	transactions: BuyTransactionRecord[];
+	sellTransactions: SellTransactionRecord[];
+	guardedOfflineQueue: GuardedOfflineQueueEntry[];
+}) {
+	let changed = false;
+
+	const nextTransactions = state.transactions.map((transaction) => {
+		if (transaction.syncStatus !== "syncing") {
+			return transaction;
+		}
+
+		changed = true;
+		return { ...transaction, syncStatus: "pending" as const };
+	});
+
+	const nextSellTransactions = state.sellTransactions.map((transaction) => {
+		if (transaction.syncStatus !== "syncing") {
+			return transaction;
+		}
+
+		changed = true;
+		return { ...transaction, syncStatus: "pending" as const };
+	});
+
+	const nextGuardedQueue = state.guardedOfflineQueue.map((entry) => {
+		if (entry.status !== "syncing") {
+			return entry;
+		}
+
+		changed = true;
+		return { ...entry, status: "pending" as const };
+	});
+
+	return {
+		changed,
+		nextTransactions,
+		nextSellTransactions,
+		nextGuardedQueue
+	};
+}
+
+function buildDispatchProgressEvent({
+	session,
+	operation,
+	status,
+	message,
+	error
+}: {
+	session: SyncSessionContext;
+	operation: DispatchableQueueOperation;
+	status: CanonicalSyncEventStatus;
+	message: string;
+	error?: { code: string; message: string; retryable: boolean };
+}) {
+	const idempotencyKey = `${operation.kind}-${operation.id}-${status}`;
+
+	return createCanonicalSyncEvent({
+		portfolioId: session.accountId,
+		deviceId: SYNC_PIPELINE_DEVICE_ID,
+		eventType: SYNC_PROGRESS_EVENT_TYPE,
+		status,
+		idempotencyKey,
+		payload: {
+			operationId: operation.id,
+			operationKind: operation.kind,
+			symbol: operation.symbol,
+			message
+		},
+		error: error ?? null
+	});
+}
+
+function convertEventToProgressState(event: CanonicalSyncEvent): SyncDispatchProgressState {
+	const payload = event.payload as {
+		operationId?: string;
+		operationKind?: DispatchableQueueOperation["kind"];
+		message?: string;
+	};
+
+	return {
+		eventId: event.eventId,
+		idempotencyKey: event.idempotencyKey,
+		eventType: event.eventType,
+		operationId: payload.operationId ?? "unknown",
+		operationKind: payload.operationKind ?? "guarded",
+		status: event.status,
+		message: payload.message ?? "Sync progress update",
+		occurredAt: event.occurredAt,
+		errorCode: event.error?.code
+	};
 }
 
 async function loadPersistedAccountSnapshot(accountId: string) {
@@ -649,6 +841,7 @@ async function persistAccountSyncArtifacts({
 	};
 
 	await AsyncStorage.setItem(getAccountScopedStoragePath(session.accountId, "artifacts"), JSON.stringify(payload));
+	await persistGoogleDriveBackupSnapshot({ session, state });
 }
 
 async function persistSecureSessionArtifacts({
@@ -2255,13 +2448,44 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 			return;
 		}
 
-		if (queuedPendingCount === 0) {
+		const normalizedQueueState = normalizeSyncingEntriesForReconnect(currentState);
+
+		if (normalizedQueueState.changed) {
+			const normalizedPendingCount = countPendingSyncItems(
+				normalizedQueueState.nextTransactions,
+				normalizedQueueState.nextSellTransactions,
+				normalizedQueueState.nextGuardedQueue
+			);
+
+			set({
+				transactions: normalizedQueueState.nextTransactions,
+				sellTransactions: normalizedQueueState.nextSellTransactions,
+				guardedOfflineQueue: normalizedQueueState.nextGuardedQueue,
+				pendingSyncCount: normalizedPendingCount
+			});
+		}
+
+		const stateAfterNormalization = get();
+		const normalizedPendingCount = countPendingSyncItems(
+			stateAfterNormalization.transactions,
+			stateAfterNormalization.sellTransactions,
+			stateAfterNormalization.guardedOfflineQueue
+		);
+
+		if (normalizedPendingCount === 0) {
 			set({ isOffline: false, isSyncDispatching: false, isDataStale: false, refreshError: null });
 			return;
 		}
 
-		if (currentState.isSyncDispatching) {
+		if (stateAfterNormalization.isSyncDispatching) {
 			set({ isOffline: false });
+			return;
+		}
+
+		const queue = buildDispatchQueue(stateAfterNormalization);
+
+		if (queue.length === 0) {
+			set({ isOffline: false, isSyncDispatching: false, isDataStale: false, refreshError: null, pendingSyncCount: 0 });
 			return;
 		}
 
@@ -2270,15 +2494,15 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 		set({
 			isOffline: false,
 			isSyncDispatching: true,
-			pendingSyncCount: queuedPendingCount,
+			pendingSyncCount: normalizedPendingCount,
 			activities: [
 				{
 					id: `activity-${now.getTime()}-dispatch-start`,
-					title: queuedPendingCount === 1 ? "Queued write dispatch started" : "Queued writes dispatch started",
-					detail: `Reconnect detected. Dispatching ${queuedPendingCount} queued write${queuedPendingCount === 1 ? "" : "s"} in deterministic order.`,
+					title: normalizedPendingCount === 1 ? "Queued write dispatch started" : "Queued writes dispatch started",
+					detail: `Reconnect detected. Dispatching ${normalizedPendingCount} queued write${normalizedPendingCount === 1 ? "" : "s"} in deterministic order.`,
 					timestamp: formatRelativeTimestamp(now)
 				},
-				...currentState.activities
+				...stateAfterNormalization.activities
 			],
 			isDataStale: true,
 			refreshError: null,
@@ -2288,8 +2512,39 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 		void (async () => {
 			let successCount = 0;
 			let failedCount = 0;
+			const authSession = get().authSession;
 
-			const queue = buildDispatchQueue(get());
+			const publishProgress = async (
+				operation: DispatchableQueueOperation,
+				status: CanonicalSyncEventStatus,
+				message: string,
+				error?: { code: string; message: string; retryable: boolean }
+			) => {
+				if (!hasAuthenticatedSession(authSession)) {
+					return;
+				}
+
+				const event = buildDispatchProgressEvent({
+					session: authSession,
+					operation,
+					status,
+					message,
+					error
+				});
+
+				set((state) => ({
+					syncProgressStates: [convertEventToProgressState(event), ...state.syncProgressStates].slice(0, 120)
+				}));
+
+				await appendGoogleDriveSyncProgressLog({
+					session: authSession,
+					event
+				});
+			};
+
+			for (const operation of queue) {
+				await publishProgress(operation, "pending", `Queued ${operation.kind} operation for ${operation.symbol}.`);
+			}
 
 			for (const operation of queue) {
 				if (get().isOffline) {
@@ -2326,7 +2581,53 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 					};
 				});
 
+				await publishProgress(operation, "syncing", `Dispatching ${operation.kind} operation for ${operation.symbol}.`);
+
 				await delay(140);
+
+				if (get().isOffline) {
+					set((state) => {
+						if (operation.kind === "buy") {
+							const nextTransactions = state.transactions.map((transaction) =>
+								transaction.id === operation.id && transaction.syncStatus === "syncing"
+									? { ...transaction, syncStatus: "pending" as const }
+									: transaction
+							);
+
+							return {
+								transactions: nextTransactions,
+								pendingSyncCount: countPendingSyncItems(nextTransactions, state.sellTransactions, state.guardedOfflineQueue)
+							};
+						}
+
+						if (operation.kind === "sell") {
+							const nextSellTransactions = state.sellTransactions.map((transaction) =>
+								transaction.id === operation.id && transaction.syncStatus === "syncing"
+									? { ...transaction, syncStatus: "pending" as const }
+									: transaction
+							);
+
+							return {
+								sellTransactions: nextSellTransactions,
+								pendingSyncCount: countPendingSyncItems(state.transactions, nextSellTransactions, state.guardedOfflineQueue)
+							};
+						}
+
+						const nextGuardedQueue = state.guardedOfflineQueue.map((entry) =>
+							entry.id === operation.id && entry.status === "syncing"
+								? { ...entry, status: "pending" as const }
+								: entry
+						);
+
+						return {
+							guardedOfflineQueue: nextGuardedQueue,
+							pendingSyncCount: countPendingSyncItems(state.transactions, state.sellTransactions, nextGuardedQueue)
+						};
+					});
+
+					await publishProgress(operation, "pending", `Dispatch paused for ${operation.kind} ${operation.symbol}; queued for next reconnect cycle.`);
+					break;
+				}
 
 				try {
 					let synced = false;
@@ -2384,6 +2685,7 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 					}
 
 					successCount += 1;
+					await publishProgress(operation, "success", `Synced ${operation.kind} operation for ${operation.symbol}.`);
 				} catch {
 					failedCount += 1;
 
@@ -2424,6 +2726,12 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 							guardedOfflineQueue: nextGuardedQueue,
 							pendingSyncCount: countPendingSyncItems(state.transactions, state.sellTransactions, nextGuardedQueue)
 						};
+					});
+
+					await publishProgress(operation, "failed", `Sync failed for ${operation.kind} operation on ${operation.symbol}.`, {
+						code: "SYNC_DISPATCH_FAILED",
+						message: `Operation ${operation.id} failed during dispatch.`,
+						retryable: true
 					});
 				}
 			}
