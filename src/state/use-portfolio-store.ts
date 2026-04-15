@@ -85,6 +85,7 @@ type PersistedAccountSnapshot = {
 	combinedGainLossPercent: number;
 	unrealizedGainLossBySymbol: Record<string, number>;
 	combinedGainLossBySymbol: Record<string, number>;
+	notificationPreferences: NotificationPreferenceState;
 	syncProgressStates: SyncDispatchProgressState[];
 	syncTelemetryRecords: SyncTelemetryRecord[];
 	guardedOfflineQueue: GuardedOfflineQueueEntry[];
@@ -161,6 +162,40 @@ type ClassifiedSyncError = {
 	message: string;
 	retryable: boolean;
 };
+
+type NotificationPermissionState = "unknown" | "granted" | "denied";
+type NotificationChannelKey = "price-alerts" | "sync-digest";
+
+type NotificationChannelRegistrationState = {
+	channelId: NotificationChannelKey;
+	registered: boolean;
+	status: "idle" | "pending" | "registered";
+	registeredAt: string | null;
+	errorMessage: string | null;
+};
+
+type PendingNotificationPermissionChange = {
+	requestedPermission: NotificationPermissionState;
+	requestedAt: string;
+	status: "pending" | "applied";
+	notice: string;
+};
+
+type NotificationPreferenceState = {
+	permission: NotificationPermissionState;
+	preferenceEnabled: boolean;
+	channels: Record<NotificationChannelKey, boolean>;
+	channelRegistrations: Record<NotificationChannelKey, NotificationChannelRegistrationState>;
+	pendingPermissionChange: PendingNotificationPermissionChange | null;
+	lastPermissionChangeAt: string | null;
+	lastChannelSyncAt: string | null;
+	statusMessage: string | null;
+};
+
+type NotificationPreferenceResult = Promise<
+	| { success: true; message: string; pending: boolean }
+	| { success: false; error: string; guardrail?: { class: "guarded" | "blocked"; requiresConfirmation?: boolean; retryGuidance?: string } }
+>;
 
 function normalizeAccountId(value: string) {
 	return value.trim().toLowerCase().replace(/[^a-z0-9_-]/g, "-");
@@ -590,6 +625,7 @@ function createBaselineAccountSnapshot(selectedAssetClass = portfolioFixtures.se
 		combinedGainLossBySymbol: deriveUnrealizedGainLossBySymbol(portfolioFixtures.holdings as PricingAwareHolding[]),
 		syncProgressStates: [],
 		syncTelemetryRecords: [],
+		notificationPreferences: createDefaultNotificationPreferenceState(),
 		guardedOfflineQueue: [],
 		selectedAssetClass,
 		assetClassSummaries: portfolioFixtures.assetClassSummaries.map((summary) => ({ ...summary })),
@@ -632,7 +668,8 @@ function normalizePersistedAccountSnapshot(
 		selectedAssetClass: snapshot.selectedAssetClass ?? baseline.selectedAssetClass,
 		lastUpdatedAt: snapshot.lastUpdatedAt ?? baseline.lastUpdatedAt,
 		syncProgressStates: snapshot.syncProgressStates ?? baseline.syncProgressStates,
-		syncTelemetryRecords: snapshot.syncTelemetryRecords ?? baseline.syncTelemetryRecords
+		syncTelemetryRecords: snapshot.syncTelemetryRecords ?? baseline.syncTelemetryRecords,
+		notificationPreferences: snapshot.notificationPreferences ?? baseline.notificationPreferences
 	};
 }
 
@@ -656,6 +693,7 @@ function buildPersistedAccountSnapshot(state: Record<string, any>): PersistedAcc
 		combinedGainLossPercent: state.combinedGainLossPercent,
 		unrealizedGainLossBySymbol: state.unrealizedGainLossBySymbol,
 		combinedGainLossBySymbol: state.combinedGainLossBySymbol,
+		notificationPreferences: state.notificationPreferences,
 		guardedOfflineQueue: state.guardedOfflineQueue,
 		selectedAssetClass: state.selectedAssetClass,
 		assetClassSummaries: state.assetClassSummaries,
@@ -993,6 +1031,7 @@ function buildGoogleDriveSnapshotArtifact({
 			auditRecords: state.auditRecords,
 			activities: state.activities,
 			assetClassSummaries: state.assetClassSummaries,
+			notificationPreferences: state.notificationPreferences,
 			syncProgressStates: state.syncProgressStates,
 			syncTelemetryRecords: state.syncTelemetryRecords
 		}
@@ -1793,6 +1832,7 @@ type PortfolioStore = typeof portfolioFixtures & {
 	unrealizedGainLossBySymbol: Record<string, number>;
 	combinedGainLossBySymbol: Record<string, number>;
 	syncTelemetryRecords: SyncTelemetryRecord[];
+	notificationPreferences: NotificationPreferenceState;
 	guardedOfflineQueue: GuardedOfflineQueueEntry[];
 	selectedAssetClass: typeof portfolioFixtures.selectedAssetClass;
 	setLoading: (isLoading: boolean) => void;
@@ -1804,6 +1844,12 @@ type PortfolioStore = typeof portfolioFixtures & {
 	addSellTransaction: (input: SellTransactionInput) => TransactionActionResult;
 	editTransaction: (input: EditTransactionInput) => TransactionActionResult;
 	deleteTransaction: (transactionId: string, options?: { offlineGuardAcknowledged?: boolean }) => TransactionActionResult;
+	setNotificationPermission: (input: {
+		permission: NotificationPermissionState;
+		offlineGuardAcknowledged?: boolean;
+	}) => NotificationPreferenceResult;
+	setNotificationPreferenceEnabled: (input: { enabled: boolean }) => NotificationPreferenceResult;
+	setNotificationChannelEnabled: (input: { channelId: NotificationChannelKey; enabled: boolean }) => NotificationPreferenceResult;
 	retryFailedQueueDispatch: () => QueueRecoveryResult;
 	setLocalActionPending: (isLocalActionPending: boolean) => void;
 	setOffline: (isOffline: boolean) => void;
@@ -1836,6 +1882,7 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 		unrealizedGainLossBySymbol: deriveUnrealizedGainLossBySymbol(portfolioFixtures.holdings as PricingAwareHolding[]),
 		combinedGainLossBySymbol: deriveUnrealizedGainLossBySymbol(portfolioFixtures.holdings as PricingAwareHolding[]),
 		syncTelemetryRecords: [],
+		notificationPreferences: createDefaultNotificationPreferenceState(),
 		guardedOfflineQueue: [],
 		selectedAssetClass: portfolioFixtures.selectedAssetClass,
 		setLoading: (isLoading) => set({ isLoading }),
@@ -2082,6 +2129,209 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 					pricingStatusMessage: "Pricing refresh did not complete. Showing cached values."
 				});
 			}
+		},
+		setNotificationPermission: async ({ permission, offlineGuardAcknowledged = false }) => {
+			const currentState = get();
+			const normalizedPermission: NotificationPermissionState = permission;
+
+			if (!hasAuthenticatedSession(currentState.authSession)) {
+				return {
+					success: false,
+					error: "Authenticate before changing notification permission preferences.",
+					guardrail: {
+						class: "blocked",
+						retryGuidance: "Sign in first, then update notification permission settings."
+					}
+				};
+			}
+
+			if (currentState.isOffline && !offlineGuardAcknowledged) {
+				return {
+					success: false,
+					error: "Offline guardrail: permission changes are queued and applied after reconnect. Confirm to continue.",
+					guardrail: {
+						class: "guarded",
+						requiresConfirmation: true,
+						retryGuidance: "Confirm to queue permission change safely while offline, or reconnect to apply immediately."
+					}
+				};
+			}
+
+			const now = new Date().toISOString();
+
+			if (currentState.isOffline) {
+				set((state) => ({
+					notificationPreferences: {
+						...state.notificationPreferences,
+						pendingPermissionChange: {
+							requestedPermission: normalizedPermission,
+							requestedAt: now,
+							status: "pending",
+							notice: "Permission change queued while offline and will be applied after reconnect."
+						},
+						statusMessage: "Notification permission change queued offline. Reconnect to apply and register channels."
+					},
+					activities: [
+						{
+							id: `activity-${Date.now()}-notification-permission-pending`,
+							title: "Notification permission change queued",
+							detail: `Queued permission change to ${normalizedPermission}. It will apply automatically after reconnect.`,
+							timestamp: formatRelativeTimestamp(new Date(now))
+						},
+						...state.activities
+					],
+					lastUpdatedAt: now
+				}));
+
+				const pendingState = get();
+				await persistAccountSyncArtifacts({
+					session: pendingState.authSession,
+					state: pendingState
+				});
+
+				return {
+					success: true,
+					pending: true,
+					message: `Notification permission change to ${normalizedPermission} queued while offline.`
+				};
+			}
+
+			set((state) => {
+				const nextNotificationState = syncNotificationChannelsState({
+					notificationState: {
+						...state.notificationPreferences,
+						permission: normalizedPermission,
+						pendingPermissionChange: null,
+						lastPermissionChangeAt: now
+					},
+					now
+				});
+
+				return {
+					notificationPreferences: nextNotificationState,
+					activities: [
+						{
+							id: `activity-${Date.now()}-notification-permission`,
+							title: "Notification permission updated",
+							detail: `Permission is now ${normalizedPermission}. ${nextNotificationState.statusMessage ?? ""}`.trim(),
+							timestamp: formatRelativeTimestamp(new Date(now))
+						},
+						...state.activities
+					],
+					lastUpdatedAt: now
+				};
+			});
+
+			const nextState = get();
+			await persistAccountSyncArtifacts({
+				session: nextState.authSession,
+				state: nextState
+			});
+
+			return {
+				success: true,
+				pending: false,
+				message: `Notification permission updated to ${normalizedPermission}.`
+			};
+		},
+		setNotificationPreferenceEnabled: async ({ enabled }) => {
+			const currentState = get();
+
+			if (!hasAuthenticatedSession(currentState.authSession)) {
+				return {
+					success: false,
+					error: "Authenticate before updating notification preferences."
+				};
+			}
+
+			const now = new Date().toISOString();
+
+			set((state) => {
+				const nextNotificationState = syncNotificationChannelsState({
+					notificationState: {
+						...state.notificationPreferences,
+						preferenceEnabled: enabled
+					},
+					now
+				});
+
+				return {
+					notificationPreferences: nextNotificationState,
+					activities: [
+						{
+							id: `activity-${Date.now()}-notification-preference`,
+							title: enabled ? "Notifications enabled" : "Notifications disabled",
+							detail: nextNotificationState.statusMessage ?? "Notification preference updated.",
+							timestamp: formatRelativeTimestamp(new Date(now))
+						},
+						...state.activities
+					],
+					lastUpdatedAt: now
+				};
+			});
+
+			const nextState = get();
+			await persistAccountSyncArtifacts({
+				session: nextState.authSession,
+				state: nextState
+			});
+
+			return {
+				success: true,
+				pending: false,
+				message: enabled ? "Notifications enabled for this account." : "Notifications disabled for this account."
+			};
+		},
+		setNotificationChannelEnabled: async ({ channelId, enabled }) => {
+			const currentState = get();
+
+			if (!hasAuthenticatedSession(currentState.authSession)) {
+				return {
+					success: false,
+					error: "Authenticate before updating notification channels."
+				};
+			}
+
+			const now = new Date().toISOString();
+
+			set((state) => {
+				const nextNotificationState = syncNotificationChannelsState({
+					notificationState: {
+						...state.notificationPreferences,
+						channels: {
+							...state.notificationPreferences.channels,
+							[channelId]: enabled
+						}
+					},
+					now
+				});
+
+				return {
+					notificationPreferences: nextNotificationState,
+					activities: [
+						{
+							id: `activity-${Date.now()}-notification-channel-${channelId}`,
+							title: enabled ? "Notification channel enabled" : "Notification channel disabled",
+							detail: `${channelId} is now ${enabled ? "enabled" : "disabled"}. ${nextNotificationState.statusMessage ?? ""}`.trim(),
+							timestamp: formatRelativeTimestamp(new Date(now))
+						},
+						...state.activities
+					],
+					lastUpdatedAt: now
+				};
+			});
+
+			const nextState = get();
+			await persistAccountSyncArtifacts({
+				session: nextState.authSession,
+				state: nextState
+			});
+
+			return {
+				success: true,
+				pending: false,
+				message: `${channelId} ${enabled ? "enabled" : "disabled"}.`
+			};
 		},
 	addBuyTransaction: async (input) => {
 		const symbol = input.symbol.trim().toUpperCase();
@@ -2994,7 +3244,45 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 			return;
 		}
 
-		const normalizedQueueState = normalizeSyncingEntriesForReconnect(currentState);
+		if (
+			!isOffline &&
+			currentState.notificationPreferences.pendingPermissionChange?.status === "pending"
+		) {
+			const now = new Date().toISOString();
+			const requestedPermission = currentState.notificationPreferences.pendingPermissionChange.requestedPermission;
+
+			set((state) => {
+				const resolvedNotificationState = applyPendingNotificationPermissionChange({
+					notificationState: state.notificationPreferences,
+					now
+				});
+
+				return {
+					notificationPreferences: resolvedNotificationState,
+					activities: [
+						{
+							id: `activity-${Date.now()}-notification-permission-applied`,
+							title: "Queued notification permission applied",
+							detail: `Applied queued permission change to ${requestedPermission} after reconnect.`,
+							timestamp: formatRelativeTimestamp(new Date(now))
+						},
+						...state.activities
+					],
+					lastUpdatedAt: now
+				};
+			});
+
+			void (async () => {
+				const nextState = get();
+				await persistAccountSyncArtifacts({
+					session: nextState.authSession,
+					state: nextState
+				});
+			})();
+		}
+
+		const stateForReconnect = get();
+		const normalizedQueueState = normalizeSyncingEntriesForReconnect(stateForReconnect);
 
 		if (normalizedQueueState.changed) {
 			const normalizedPendingCount = countPendingSyncItems(
@@ -3503,4 +3791,113 @@ function getLatestFailedTelemetryByOperation(records: SyncTelemetryRecord[]) {
 	}
 
 	return latestByOperation;
+}
+
+function createDefaultNotificationPreferenceState(): NotificationPreferenceState {
+	return {
+		permission: "unknown",
+		preferenceEnabled: false,
+		channels: {
+			"price-alerts": true,
+			"sync-digest": true
+		},
+		channelRegistrations: {
+			"price-alerts": {
+				channelId: "price-alerts",
+				registered: false,
+				status: "idle",
+				registeredAt: null,
+				errorMessage: null
+			},
+			"sync-digest": {
+				channelId: "sync-digest",
+				registered: false,
+				status: "idle",
+				registeredAt: null,
+				errorMessage: null
+			}
+		},
+		pendingPermissionChange: null,
+		lastPermissionChangeAt: null,
+		lastChannelSyncAt: null,
+		statusMessage: "Notifications are disabled until permission is granted."
+	};
+}
+
+function syncNotificationChannelsState({
+	notificationState,
+	now
+}: {
+	notificationState: NotificationPreferenceState;
+	now: string;
+}) {
+	const channels: NotificationChannelKey[] = ["price-alerts", "sync-digest"];
+	const canRegisterChannels = notificationState.permission === "granted" && notificationState.preferenceEnabled;
+
+	const channelRegistrations = channels.reduce<Record<NotificationChannelKey, NotificationChannelRegistrationState>>((summary, channelId) => {
+		const channelEnabled = notificationState.channels[channelId];
+		const shouldRegister = canRegisterChannels && channelEnabled;
+
+		summary[channelId] = {
+			channelId,
+			registered: shouldRegister,
+			status: shouldRegister ? "registered" : "idle",
+			registeredAt: shouldRegister ? now : null,
+			errorMessage: null
+		};
+
+		return summary;
+	}, {
+		"price-alerts": notificationState.channelRegistrations["price-alerts"],
+		"sync-digest": notificationState.channelRegistrations["sync-digest"]
+	});
+
+	const enabledChannelCount = channels.filter((channelId) => channelRegistrations[channelId].registered).length;
+
+	const statusMessage = canRegisterChannels
+		? enabledChannelCount > 0
+			? `${enabledChannelCount} notification channel${enabledChannelCount === 1 ? " is" : "s are"} registered.`
+			: "Permission is granted, but no channels are enabled."
+		: notificationState.permission === "denied"
+			? "Notification permission is denied. Enable in device settings to register channels."
+			: "Notifications are disabled until permission is granted.";
+
+	return {
+		...notificationState,
+		channelRegistrations,
+		lastChannelSyncAt: now,
+		statusMessage
+	};
+}
+
+function applyPendingNotificationPermissionChange({
+	notificationState,
+	now
+}: {
+	notificationState: NotificationPreferenceState;
+	now: string;
+}) {
+	if (!notificationState.pendingPermissionChange || notificationState.pendingPermissionChange.status !== "pending") {
+		return notificationState;
+	}
+
+	const appliedPermission = notificationState.pendingPermissionChange.requestedPermission;
+	const nextState = syncNotificationChannelsState({
+		notificationState: {
+			...notificationState,
+			permission: appliedPermission,
+			pendingPermissionChange: {
+				...notificationState.pendingPermissionChange,
+				status: "applied"
+			},
+			lastPermissionChangeAt: now
+		},
+		now
+	});
+
+	return {
+		...nextState,
+		pendingPermissionChange: null,
+		statusMessage: `Pending notification permission change applied: ${appliedPermission}. ${nextState.statusMessage ?? ""}`.trim()
+	};
 }

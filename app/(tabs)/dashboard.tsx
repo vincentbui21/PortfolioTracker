@@ -13,8 +13,9 @@ import { breakpoints } from "@/src/theme/design-tokens";
 import { useReducedMotion } from "@/src/hooks/use-reduced-motion";
 
 type GuardedConfirmationState = {
-  action: "edit" | "delete";
-  transactionId: string;
+  action: "edit" | "delete" | "notification-permission";
+  transactionId?: string;
+  requestedPermission?: "unknown" | "granted" | "denied";
   riskMessage: string;
   guidance: string;
 };
@@ -61,6 +62,10 @@ export default function DashboardScreen() {
   const selectedAssetClass = usePortfolioStore((state) => state.selectedAssetClass);
   const setSelectedAssetClass = usePortfolioStore((state) => state.setSelectedAssetClass);
   const assetClassSummaries = usePortfolioStore((state) => state.assetClassSummaries);
+  const notificationPreferences = usePortfolioStore((state) => state.notificationPreferences);
+  const setNotificationPermission = usePortfolioStore((state) => state.setNotificationPermission);
+  const setNotificationPreferenceEnabled = usePortfolioStore((state) => state.setNotificationPreferenceEnabled);
+  const setNotificationChannelEnabled = usePortfolioStore((state) => state.setNotificationChannelEnabled);
   const isReducedMotionEnabled = useReducedMotion();
   const isTablet = width >= breakpoints.tablet;
   const isExpanded = width >= breakpoints.expanded;
@@ -126,6 +131,7 @@ export default function DashboardScreen() {
   const [sellTradeDate, setSellTradeDate] = useState(getTodayDateIso());
   const [sellFeedback, setSellFeedback] = useState<string | null>(null);
   const [recoveryFeedback, setRecoveryFeedback] = useState<string | null>(null);
+  const [notificationFeedback, setNotificationFeedback] = useState<string | null>(null);
   const [authFeedback, setAuthFeedback] = useState<string | null>(null);
   const [sessionAccountId, setSessionAccountId] = useState("primary-account");
   const [sessionToken, setSessionToken] = useState("demo-session-token");
@@ -288,6 +294,26 @@ export default function DashboardScreen() {
       return;
     }
 
+    if (guardedConfirmation.action === "notification-permission") {
+      const requestedPermission = guardedConfirmation.requestedPermission;
+
+      setGuardedConfirmation(null);
+
+      if (!requestedPermission) {
+        setNotificationFeedback("No pending notification permission change to confirm.");
+        return;
+      }
+
+      await handleSetNotificationPermission(requestedPermission, true);
+      return;
+    }
+
+    if (!guardedConfirmation.transactionId) {
+      setGuardedConfirmation(null);
+      setBuyFeedback("No transaction selected for guarded confirmation.");
+      return;
+    }
+
     if (guardedConfirmation.action === "delete") {
       await handleDeleteTransaction(guardedConfirmation.transactionId, true);
       setGuardedConfirmation(null);
@@ -342,6 +368,55 @@ export default function DashboardScreen() {
     setAuthFeedback(null);
     const result = await restoreAccountSyncArtifacts();
     setAuthFeedback(result.message);
+  }
+
+  async function handleSetNotificationPermission(
+    permission: "unknown" | "granted" | "denied",
+    offlineGuardAcknowledged = false
+  ) {
+    setNotificationFeedback(null);
+    const result = await setNotificationPermission({ permission, offlineGuardAcknowledged });
+
+    if (!result.success && result.guardrail?.class === "guarded" && result.guardrail.requiresConfirmation) {
+      setGuardedConfirmation({
+        action: "notification-permission",
+        requestedPermission: permission,
+        riskMessage: result.error,
+        guidance: result.guardrail.retryGuidance ?? "Confirm to queue permission change offline, or reconnect first."
+      });
+      return;
+    }
+
+    if (!result.success) {
+      setNotificationFeedback(result.error);
+      return;
+    }
+
+    setNotificationFeedback(result.message);
+  }
+
+  async function handleSetNotificationPreferenceEnabled(enabled: boolean) {
+    setNotificationFeedback(null);
+    const result = await setNotificationPreferenceEnabled({ enabled });
+
+    if (!result.success) {
+      setNotificationFeedback(result.error);
+      return;
+    }
+
+    setNotificationFeedback(result.message);
+  }
+
+  async function handleSetNotificationChannelEnabled(channelId: "price-alerts" | "sync-digest", enabled: boolean) {
+    setNotificationFeedback(null);
+    const result = await setNotificationChannelEnabled({ channelId, enabled });
+
+    if (!result.success) {
+      setNotificationFeedback(result.error);
+      return;
+    }
+
+    setNotificationFeedback(result.message);
   }
 
   if (isLoading) {
@@ -646,6 +721,106 @@ export default function DashboardScreen() {
               {authFeedback ? (
                 <Text style={styles.retryHint} accessibilityRole="status" accessibilityLiveRegion="polite">
                   {authFeedback}
+                </Text>
+              ) : null}
+            </GlassCard>
+
+            <GlassCard
+              style={styles.syncWarningCard}
+              accessible
+              accessibilityRole="summary"
+              accessibilityLabel={`Notification settings. Permission ${notificationPreferences.permission}.`}
+              accessibilityHint="Manage notification permission and channel registration preferences."
+            >
+              <Text style={styles.syncWarningTitle}>Notification settings</Text>
+              <Text style={styles.syncWarningBody}>
+                Permission: {notificationPreferences.permission} • Preferences: {notificationPreferences.preferenceEnabled ? "enabled" : "disabled"}
+              </Text>
+              <Text style={styles.syncWarningBody}>{notificationPreferences.statusMessage ?? "Notification status is idle."}</Text>
+
+              {notificationPreferences.pendingPermissionChange ? (
+                <Text style={styles.retryHint} accessibilityRole="status" accessibilityLiveRegion="polite">
+                  Pending permission change to {notificationPreferences.pendingPermissionChange.requestedPermission} queued at {formatAuditTime(notificationPreferences.pendingPermissionChange.requestedAt)}.
+                </Text>
+              ) : null}
+
+              <View style={styles.transactionRowActions}>
+                <Pressable
+                  onPress={() => {
+                    void handleSetNotificationPermission("granted");
+                  }}
+                  style={({ pressed }) => [styles.inlineAction, pressed && !isReducedMotionEnabled ? styles.inlineActionPressed : undefined]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Grant notification permission"
+                  disabled={!authSession}
+                >
+                  <Text style={styles.inlineActionText}>Grant</Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => {
+                    void handleSetNotificationPermission("denied");
+                  }}
+                  style={({ pressed }) => [styles.inlineDangerAction, pressed && !isReducedMotionEnabled ? styles.inlineActionPressed : undefined]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Deny notification permission"
+                  disabled={!authSession}
+                >
+                  <Text style={styles.inlineDangerActionText}>Deny</Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => {
+                    void handleSetNotificationPreferenceEnabled(!notificationPreferences.preferenceEnabled);
+                  }}
+                  style={({ pressed }) => [styles.recoveryRetryAction, pressed && !isReducedMotionEnabled ? styles.inlineActionPressed : undefined]}
+                  accessibilityRole="button"
+                  accessibilityLabel={notificationPreferences.preferenceEnabled ? "Disable notifications" : "Enable notifications"}
+                  disabled={!authSession}
+                >
+                  <Text style={styles.recoveryRetryActionText}>{notificationPreferences.preferenceEnabled ? "Disable" : "Enable"}</Text>
+                </Pressable>
+              </View>
+
+              <View style={styles.transactionList}>
+                {(["price-alerts", "sync-digest"] as const).map((channelId) => {
+                  const registration = notificationPreferences.channelRegistrations[channelId];
+                  const enabled = notificationPreferences.channels[channelId];
+
+                  return (
+                    <View key={channelId} style={styles.transactionRow}>
+                      <View style={styles.transactionRowMeta}>
+                        <View style={styles.transactionRowHeader}>
+                          <Text style={styles.transactionRowTitle}>{channelId}</Text>
+                          <View style={[styles.transactionSyncBadge, getTransactionSyncBadgeStyle(registration.registered ? "success" : "pending")] }>
+                            <Text style={[styles.transactionSyncBadgeText, getTransactionSyncBadgeTextStyle(registration.registered ? "success" : "pending")]}>
+                              {registration.registered ? "Registered" : registration.status === "pending" ? "Pending" : "Not registered"}
+                            </Text>
+                          </View>
+                        </View>
+                        <Text style={styles.transactionRowDetail}>
+                          {enabled ? "Enabled" : "Disabled"} • Last sync {notificationPreferences.lastChannelSyncAt ? formatAuditTime(notificationPreferences.lastChannelSyncAt) : "n/a"}
+                        </Text>
+                      </View>
+                      <View style={styles.transactionRowActions}>
+                        <Pressable
+                          onPress={() => {
+                            void handleSetNotificationChannelEnabled(channelId, !enabled);
+                          }}
+                          style={({ pressed }) => [styles.inlineAction, pressed && !isReducedMotionEnabled ? styles.inlineActionPressed : undefined]}
+                          accessibilityRole="button"
+                          accessibilityLabel={`${enabled ? "Disable" : "Enable"} ${channelId} channel`}
+                          disabled={!authSession}
+                        >
+                          <Text style={styles.inlineActionText}>{enabled ? "Disable" : "Enable"}</Text>
+                        </Pressable>
+                      </View>
+                    </View>
+                  );
+                })}
+              </View>
+
+              {notificationFeedback ? (
+                <Text style={styles.retryHint} accessibilityRole="status" accessibilityLiveRegion="polite">
+                  {notificationFeedback}
                 </Text>
               ) : null}
             </GlassCard>
