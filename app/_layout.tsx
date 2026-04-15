@@ -5,7 +5,7 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { Platform } from "react-native";
 
-import { usePortfolioStore } from "@/src/state/use-portfolio-store";
+import { bootstrapPortfolioStore, usePortfolioStore } from "@/src/state/use-portfolio-store";
 
 export default function RootLayout() {
   return (
@@ -26,9 +26,21 @@ function PortfolioBootstrapper() {
   const setOffline = usePortfolioStore((state) => state.setOffline);
 
   useEffect(() => {
-    const timer = setTimeout(() => setLoading(false), 0);
+    let isMounted = true;
 
-    return () => clearTimeout(timer);
+    void (async () => {
+      try {
+        await bootstrapPortfolioStore();
+      } finally {
+        if (isMounted) {
+          setLoading(false);
+        }
+      }
+    })();
+
+    return () => {
+      isMounted = false;
+    };
   }, [setLoading]);
 
   useEffect(() => {

@@ -39,3 +39,5 @@ US-036 | done | 2026-04-14 20:51:37 | Completed successfully
 US-037 | done | 2026-04-14 20:57:25 | Completed successfully
 US-038 | done | 2026-04-14 20:58:03 | Completed successfully
 US-039 | done | 2026-04-14 21:00:57 | Completed successfully
+US-040 | done | 2026-04-14 21:02:12 | Completed successfully
+US-041 | done | 2026-04-15 05:37:13 | Completed successfully

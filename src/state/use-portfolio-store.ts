@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { createJSONStorage, persist } from "zustand/middleware";
+import * as SecureStore from "expo-secure-store";
 
 import {
 	portfolioFixtures,
@@ -16,6 +16,85 @@ import { fetchMarketQuotes, summarizeQuoteHealth, type MarketQuote, type MarketQ
 const REFRESH_FAILURE_RATE = 0.3;
 const REFRESH_MIN_DELAY_MS = 900;
 const REFRESH_MAX_DELAY_MS = 2200;
+const SYNC_STORAGE_NAMESPACE = "portfolio-sync";
+const SECURE_SESSION_NAMESPACE = "portfolio-session";
+const SECURE_ACTIVE_SESSION_KEY = `${SECURE_SESSION_NAMESPACE}:active-session`;
+
+type SyncSessionContext = {
+	accountId: string;
+	signedInAt: string;
+};
+
+type PersistedSyncArtifacts = {
+	accountId: string;
+	transactions: BuyTransactionRecord[];
+	sellTransactions: SellTransactionRecord[];
+	guardedOfflineQueue: GuardedOfflineQueueEntry[];
+	pendingSyncCount: number;
+	lastUpdatedAt: string | null;
+	restoredAt: string;
+};
+
+type SecureSessionArtifacts = {
+	accountId: string;
+	sessionToken: string;
+	signedInAt: string;
+	lastSyncAttemptAt: string | null;
+	lastSyncOutcome: "idle" | "success" | "failed";
+	failedOperationCount: number;
+	updatedAt: string;
+};
+
+type SecureActiveSessionRecord = {
+	accountId: string;
+	signedInAt: string;
+	updatedAt: string;
+};
+
+type PersistedAccountSnapshot = {
+	portfolioName: string;
+	holdings: typeof portfolioFixtures.holdings;
+	totalValue: number;
+	overallGainLoss: number;
+	overallGainLossPercent: number;
+	dayChange: number;
+	dayChangePercent: number;
+	pricingStatusMessage: string | null;
+	unrealizedGainLoss: number;
+	unrealizedGainLossPercent: number;
+	realizedGainLoss: number;
+	realizedCostBasis: number;
+	realizedGainLossPercent: number;
+	realizedGainLossBySymbol: Record<string, number>;
+	combinedGainLoss: number;
+	combinedGainLossPercent: number;
+	unrealizedGainLossBySymbol: Record<string, number>;
+	combinedGainLossBySymbol: Record<string, number>;
+	guardedOfflineQueue: GuardedOfflineQueueEntry[];
+	selectedAssetClass: typeof portfolioFixtures.selectedAssetClass;
+	assetClassSummaries: typeof portfolioFixtures.assetClassSummaries;
+	activities: typeof portfolioFixtures.activities;
+	transactions: BuyTransactionRecord[];
+	sellTransactions: SellTransactionRecord[];
+	auditRecords: TransactionAuditRecord[];
+	isOffline: boolean;
+	isDataStale: boolean;
+	lastUpdatedAt: string | null;
+	pendingSyncCount: number;
+	refreshError: string | null;
+};
+
+function normalizeAccountId(value: string) {
+	return value.trim().toLowerCase().replace(/[^a-z0-9_-]/g, "-");
+}
+
+function getAccountScopedStoragePath(accountId: string, artifact: string) {
+	return `${SYNC_STORAGE_NAMESPACE}:${normalizeAccountId(accountId)}:${artifact}`;
+}
+
+function getAccountScopedSecurePath(accountId: string, artifact: string) {
+	return `${SECURE_SESSION_NAMESPACE}:${normalizeAccountId(accountId)}:${artifact}`;
+}
 
 type RefreshResult = {
 	holdings: typeof portfolioFixtures.holdings;
@@ -395,6 +474,230 @@ function isTransactionQueued(status?: TransactionSyncStatus) {
 
 function isGuardedQueueQueued(status: GuardedOfflineQueueStatus) {
 	return status === "pending" || status === "syncing" || status === "failed";
+}
+
+function hasAuthenticatedSession(session: SyncSessionContext | null) {
+	return Boolean(session?.accountId);
+}
+
+function createBaselineAccountSnapshot(selectedAssetClass = portfolioFixtures.selectedAssetClass): PersistedAccountSnapshot {
+	const now = new Date().toISOString();
+
+	return {
+		portfolioName: portfolioFixtures.portfolioName,
+		holdings: portfolioFixtures.holdings.map((holding) => ({ ...holding })),
+		totalValue: portfolioFixtures.totalValue,
+		overallGainLoss: portfolioFixtures.overallGainLoss,
+		overallGainLossPercent: portfolioFixtures.overallGainLossPercent,
+		dayChange: portfolioFixtures.dayChange,
+		dayChangePercent: portfolioFixtures.dayChangePercent,
+		pricingStatusMessage: null,
+		unrealizedGainLoss: portfolioFixtures.overallGainLoss,
+		unrealizedGainLossPercent: portfolioFixtures.overallGainLossPercent,
+		realizedGainLoss: portfolioFixtures.realizedGainLoss,
+		realizedCostBasis: 0,
+		realizedGainLossPercent: portfolioFixtures.realizedGainLossPercent,
+		realizedGainLossBySymbol: { ...portfolioFixtures.realizedGainLossBySymbol },
+		combinedGainLoss: roundCurrency(portfolioFixtures.overallGainLoss + portfolioFixtures.realizedGainLoss),
+		combinedGainLossPercent: portfolioFixtures.overallGainLossPercent,
+		unrealizedGainLossBySymbol: deriveUnrealizedGainLossBySymbol(portfolioFixtures.holdings as PricingAwareHolding[]),
+		combinedGainLossBySymbol: deriveUnrealizedGainLossBySymbol(portfolioFixtures.holdings as PricingAwareHolding[]),
+		guardedOfflineQueue: [],
+		selectedAssetClass,
+		assetClassSummaries: portfolioFixtures.assetClassSummaries.map((summary) => ({ ...summary })),
+		activities: portfolioFixtures.activities.map((activity) => ({ ...activity })),
+		transactions: [],
+		sellTransactions: [],
+		auditRecords: [],
+		isOffline: false,
+		isDataStale: false,
+		lastUpdatedAt: now,
+		pendingSyncCount: 0,
+		refreshError: null
+	};
+}
+
+function normalizePersistedAccountSnapshot(
+	snapshot: Partial<PersistedAccountSnapshot> | null,
+	selectedAssetClass = portfolioFixtures.selectedAssetClass
+): PersistedAccountSnapshot {
+	const baseline = createBaselineAccountSnapshot(selectedAssetClass);
+
+	if (!snapshot) {
+		return baseline;
+	}
+
+	return {
+		...baseline,
+		...snapshot,
+		holdings: snapshot.holdings ?? baseline.holdings,
+		assetClassSummaries: snapshot.assetClassSummaries ?? baseline.assetClassSummaries,
+		activities: snapshot.activities ?? baseline.activities,
+		transactions: snapshot.transactions ?? baseline.transactions,
+		sellTransactions: snapshot.sellTransactions ?? baseline.sellTransactions,
+		auditRecords: snapshot.auditRecords ?? baseline.auditRecords,
+		guardedOfflineQueue: snapshot.guardedOfflineQueue ?? baseline.guardedOfflineQueue,
+		realizedGainLossBySymbol: snapshot.realizedGainLossBySymbol ?? baseline.realizedGainLossBySymbol,
+		unrealizedGainLossBySymbol: snapshot.unrealizedGainLossBySymbol ?? baseline.unrealizedGainLossBySymbol,
+		combinedGainLossBySymbol: snapshot.combinedGainLossBySymbol ?? baseline.combinedGainLossBySymbol,
+		selectedAssetClass: snapshot.selectedAssetClass ?? baseline.selectedAssetClass,
+		lastUpdatedAt: snapshot.lastUpdatedAt ?? baseline.lastUpdatedAt
+	};
+}
+
+function buildPersistedAccountSnapshot(state: Record<string, any>): PersistedAccountSnapshot {
+	return normalizePersistedAccountSnapshot({
+		portfolioName: state.portfolioName,
+		holdings: state.holdings,
+		totalValue: state.totalValue,
+		overallGainLoss: state.overallGainLoss,
+		overallGainLossPercent: state.overallGainLossPercent,
+		dayChange: state.dayChange,
+		dayChangePercent: state.dayChangePercent,
+		pricingStatusMessage: state.pricingStatusMessage,
+		unrealizedGainLoss: state.unrealizedGainLoss,
+		unrealizedGainLossPercent: state.unrealizedGainLossPercent,
+		realizedGainLoss: state.realizedGainLoss,
+		realizedCostBasis: state.realizedCostBasis,
+		realizedGainLossPercent: state.realizedGainLossPercent,
+		realizedGainLossBySymbol: state.realizedGainLossBySymbol,
+		combinedGainLoss: state.combinedGainLoss,
+		combinedGainLossPercent: state.combinedGainLossPercent,
+		unrealizedGainLossBySymbol: state.unrealizedGainLossBySymbol,
+		combinedGainLossBySymbol: state.combinedGainLossBySymbol,
+		guardedOfflineQueue: state.guardedOfflineQueue,
+		selectedAssetClass: state.selectedAssetClass,
+		assetClassSummaries: state.assetClassSummaries,
+		activities: state.activities,
+		transactions: state.transactions,
+		sellTransactions: state.sellTransactions,
+		auditRecords: state.auditRecords,
+		isOffline: state.isOffline,
+		isDataStale: state.isDataStale,
+		lastUpdatedAt: state.lastUpdatedAt,
+		pendingSyncCount: state.pendingSyncCount,
+		refreshError: state.refreshError
+	}, state.selectedAssetClass);
+}
+
+async function loadPersistedAccountSnapshot(accountId: string) {
+	const serialized = await AsyncStorage.getItem(getAccountScopedStoragePath(accountId, "artifacts"));
+
+	if (!serialized) {
+		return null;
+	}
+
+	try {
+		return normalizePersistedAccountSnapshot(JSON.parse(serialized) as Partial<PersistedAccountSnapshot>);
+	} catch {
+		return null;
+}
+}
+
+async function loadAuthenticatedSession() {
+	const activeSerialized = await SecureStore.getItemAsync(SECURE_ACTIVE_SESSION_KEY);
+
+	if (!activeSerialized) {
+		return null;
+	}
+
+	try {
+		const activeSession = JSON.parse(activeSerialized) as Partial<SecureActiveSessionRecord>;
+		const normalizedAccountId = activeSession.accountId ? normalizeAccountId(activeSession.accountId) : "";
+
+		if (!normalizedAccountId || !activeSession.signedInAt) {
+			return null;
+		}
+
+		const securePath = getAccountScopedSecurePath(normalizedAccountId, "session-artifacts");
+		const sessionSerialized = await SecureStore.getItemAsync(securePath);
+
+		if (!sessionSerialized) {
+			return null;
+		}
+
+		const secureSession = JSON.parse(sessionSerialized) as Partial<SecureSessionArtifacts>;
+
+		if (!secureSession.sessionToken) {
+			return null;
+		}
+
+		return {
+			accountId: normalizedAccountId,
+			signedInAt: activeSession.signedInAt
+		};
+	} catch {
+		return null;
+	}
+}
+
+async function persistAccountSyncArtifacts({
+	session,
+	state
+}: {
+	session: SyncSessionContext | null;
+	state: Record<string, any>;
+}) {
+	if (!hasAuthenticatedSession(session)) {
+		return;
+	}
+
+	const payload = {
+		accountId: session.accountId,
+		restoredAt: new Date().toISOString(),
+		...buildPersistedAccountSnapshot(state)
+	};
+
+	await AsyncStorage.setItem(getAccountScopedStoragePath(session.accountId, "artifacts"), JSON.stringify(payload));
+}
+
+async function persistSecureSessionArtifacts({
+	session,
+	sessionToken,
+	lastSyncOutcome,
+	failedOperationCount
+}: {
+	session: SyncSessionContext | null;
+	sessionToken?: string;
+	lastSyncOutcome: "idle" | "success" | "failed";
+	failedOperationCount: number;
+}) {
+	if (!hasAuthenticatedSession(session)) {
+		return;
+	}
+
+	const activeSession: SecureActiveSessionRecord = {
+		accountId: session.accountId,
+		signedInAt: session.signedInAt,
+		updatedAt: new Date().toISOString()
+	};
+
+	const securePath = getAccountScopedSecurePath(session.accountId, "session-artifacts");
+	const previousSerialized = await SecureStore.getItemAsync(securePath);
+	const previousToken = previousSerialized
+		? ((JSON.parse(previousSerialized) as Partial<SecureSessionArtifacts>).sessionToken ?? "")
+		: "";
+
+	const payload: SecureSessionArtifacts = {
+		accountId: session.accountId,
+		sessionToken: sessionToken ?? previousToken,
+		signedInAt: session.signedInAt,
+		lastSyncAttemptAt: new Date().toISOString(),
+		lastSyncOutcome,
+		failedOperationCount,
+		updatedAt: new Date().toISOString()
+	};
+
+	await SecureStore.setItemAsync(SECURE_ACTIVE_SESSION_KEY, JSON.stringify(activeSession));
+	await SecureStore.setItemAsync(securePath, JSON.stringify(payload));
+}
+
+async function clearSecureSessionArtifacts(session: SyncSessionContext | null) {
+	await SecureStore.deleteItemAsync(SECURE_ACTIVE_SESSION_KEY);
+
+	if (hasAuthenticatedSession(session)) {
+		await SecureStore.deleteItemAsync(getAccountScopedSecurePath(session.accountId, "session-artifacts"));
+	}
 }
 
 function buildDispatchQueue(state: {
@@ -920,6 +1223,8 @@ type PortfolioStore = typeof portfolioFixtures & {
 	isLocalActionPending: boolean;
 	isOffline: boolean;
 	isSyncDispatching: boolean;
+	authSession: SyncSessionContext | null;
+	sessionGuardMessage: string | null;
 	isDataStale: boolean;
 	pendingSyncCount: number;
 	lastUpdatedAt: string | null;
@@ -939,6 +1244,9 @@ type PortfolioStore = typeof portfolioFixtures & {
 	selectedAssetClass: typeof portfolioFixtures.selectedAssetClass;
 	setLoading: (isLoading: boolean) => void;
 	refreshPortfolio: () => Promise<void>;
+	startAuthenticatedSession: (input: { accountId: string; sessionToken: string }) => Promise<{ success: boolean; message: string }>;
+	endAuthenticatedSession: () => Promise<void>;
+	restoreAccountSyncArtifacts: () => Promise<{ success: boolean; message: string }>;
 	addBuyTransaction: (input: BuyTransactionInput) => TransactionActionResult;
 	addSellTransaction: (input: SellTransactionInput) => TransactionActionResult;
 	editTransaction: (input: EditTransactionInput) => TransactionActionResult;
@@ -950,14 +1258,15 @@ type PortfolioStore = typeof portfolioFixtures & {
 	setSelectedAssetClass: (selectedAssetClass: PortfolioStore["selectedAssetClass"]) => void;
 };
 
-export const usePortfolioStore = create<PortfolioStore>()(
-	persist((set, get) => ({
+export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 		...portfolioFixtures,
 		isLoading: true,
 		isRefreshing: false,
 		isLocalActionPending: false,
 		isOffline: false,
 		isSyncDispatching: false,
+		authSession: null,
+		sessionGuardMessage: "Sign in to enable sync and restore operations.",
 		isDataStale: false,
 		pendingSyncCount: 0,
 		lastUpdatedAt: new Date().toISOString(),
@@ -976,12 +1285,137 @@ export const usePortfolioStore = create<PortfolioStore>()(
 		guardedOfflineQueue: [],
 		selectedAssetClass: portfolioFixtures.selectedAssetClass,
 		setLoading: (isLoading) => set({ isLoading }),
+		startAuthenticatedSession: async ({ accountId, sessionToken }) => {
+			const normalizedAccountId = normalizeAccountId(accountId);
+
+			if (!normalizedAccountId) {
+				set({ sessionGuardMessage: "Enter a valid account id to enable sync." });
+				return { success: false, message: "A valid account id is required." };
+			}
+
+			if (!sessionToken.trim()) {
+				set({ sessionGuardMessage: "Enter a session token to enable sync." });
+				return { success: false, message: "A session token is required." };
+			}
+
+			const previousState = get();
+
+			if (hasAuthenticatedSession(previousState.authSession)) {
+				await persistAccountSyncArtifacts({
+					session: previousState.authSession,
+					state: previousState
+				});
+			}
+
+			const signedInAt = new Date().toISOString();
+			const nextSession: SyncSessionContext = {
+				accountId: normalizedAccountId,
+				signedInAt
+			};
+
+			await persistSecureSessionArtifacts({
+				session: nextSession,
+				sessionToken: sessionToken.trim(),
+				lastSyncOutcome: "idle",
+				failedOperationCount: 0
+			});
+
+			const accountSnapshot = await loadPersistedAccountSnapshot(normalizedAccountId);
+
+			set({
+				...(accountSnapshot ?? createBaselineAccountSnapshot(previousState.selectedAssetClass)),
+				authSession: nextSession,
+				sessionGuardMessage: null
+			});
+
+			return { success: true, message: `Authenticated sync session started for ${normalizedAccountId}.` };
+		},
+		endAuthenticatedSession: async () => {
+			const currentState = get();
+			await persistAccountSyncArtifacts({
+				session: currentState.authSession,
+				state: currentState
+			});
+
+			await clearSecureSessionArtifacts(currentState.authSession);
+
+			set(createBaselineAccountSnapshot(currentState.selectedAssetClass));
+
+			set({
+				authSession: null,
+				sessionGuardMessage: "Sign in to enable sync and restore operations."
+			});
+		},
+		restoreAccountSyncArtifacts: async () => {
+			const currentState = get();
+
+			if (!hasAuthenticatedSession(currentState.authSession)) {
+				set({
+					sessionGuardMessage: "Restore blocked. Sign in with an authenticated account first.",
+					refreshError: "Restore blocked. Sign in to restore account-scoped sync artifacts."
+				});
+				return { success: false, message: "Restore blocked without authenticated session." };
+			}
+
+			const artifacts = await loadPersistedAccountSnapshot(currentState.authSession.accountId);
+
+			if (!artifacts) {
+				set({
+					sessionGuardMessage: null,
+					refreshError: `No saved sync artifacts found for ${currentState.authSession.accountId}.`
+				});
+				return { success: false, message: "No account-scoped sync artifacts were found." };
+			}
+
+			const restoredAt = new Date();
+
+			set((state) => ({
+				...artifacts,
+				transactions: artifacts.transactions,
+				sellTransactions: artifacts.sellTransactions,
+				guardedOfflineQueue: artifacts.guardedOfflineQueue,
+				pendingSyncCount: artifacts.pendingSyncCount,
+				lastUpdatedAt: artifacts.lastUpdatedAt,
+				isDataStale: artifacts.pendingSyncCount > 0,
+				sessionGuardMessage: null,
+				refreshError: null,
+				activities: [
+					{
+						id: `activity-${restoredAt.getTime()}-sync-restore`,
+						title: "Account sync artifacts restored",
+						detail: `Restored queued sync artifacts for ${currentState.authSession?.accountId}.`,
+						timestamp: formatRelativeTimestamp(restoredAt)
+					},
+					...state.activities
+				]
+			}));
+
+			const refreshedState = get();
+			await persistAccountSyncArtifacts({
+				session: currentState.authSession,
+				state: refreshedState
+			});
+
+			return { success: true, message: `Restored sync artifacts for ${currentState.authSession.accountId}.` };
+		},
 		refreshPortfolio: async () => {
 			if (get().isRefreshing) {
 				return;
 			}
 
 			const previous = get();
+
+			if (!hasAuthenticatedSession(previous.authSession)) {
+				set({
+					sessionGuardMessage: "Sync request blocked. Sign in with an authenticated session.",
+					isDataStale: true,
+					refreshError: "Sync blocked. Authenticate before requesting refresh or restore.",
+					pricingStatusMessage: "Authentication required for sync operations.",
+					lastUpdatedAt: previous.lastUpdatedAt
+				});
+
+				return;
+			}
 
 			if (previous.isOffline) {
 				set({
@@ -1018,6 +1452,12 @@ export const usePortfolioStore = create<PortfolioStore>()(
 					lastUpdatedAt: new Date().toISOString(),
 					refreshError: null,
 					pricingStatusMessage: refreshed.pricingStatusMessage
+				});
+
+				const nextState = get();
+				await persistAccountSyncArtifacts({
+					session: previous.authSession,
+					state: nextState
 				});
 			} catch {
 				set({
@@ -1153,6 +1593,12 @@ export const usePortfolioStore = create<PortfolioStore>()(
 				isDataStale: false,
 				refreshError: null,
 				lastUpdatedAt: now.toISOString()
+			});
+
+			const nextState = get();
+			await persistAccountSyncArtifacts({
+				session: nextState.authSession,
+				state: nextState
 			});
 
 			return {
@@ -1296,6 +1742,12 @@ export const usePortfolioStore = create<PortfolioStore>()(
 				isDataStale: false,
 				refreshError: null,
 				lastUpdatedAt: now.toISOString()
+			});
+
+			const nextState = get();
+			await persistAccountSyncArtifacts({
+				session: nextState.authSession,
+				state: nextState
 			});
 
 			return {
@@ -1506,6 +1958,12 @@ export const usePortfolioStore = create<PortfolioStore>()(
 				]
 			});
 
+			const nextState = get();
+			await persistAccountSyncArtifacts({
+				session: nextState.authSession,
+				state: nextState
+			});
+
 			return {
 				success: true,
 				pendingSync: updatedTransaction.syncStatus === "pending",
@@ -1656,6 +2114,12 @@ export const usePortfolioStore = create<PortfolioStore>()(
 				]
 			});
 
+			const nextState = get();
+			await persistAccountSyncArtifacts({
+				session: nextState.authSession,
+				state: nextState
+			});
+
 			return {
 				success: true,
 				pendingSync: currentState.isOffline,
@@ -1668,6 +2132,18 @@ export const usePortfolioStore = create<PortfolioStore>()(
 	},
 	retryFailedQueueDispatch: async () => {
 		const stateBeforeRetry = get();
+
+		if (!hasAuthenticatedSession(stateBeforeRetry.authSession)) {
+			set({
+				sessionGuardMessage: "Retry blocked. Sign in to restore and retry queued sync operations.",
+				refreshError: "Retry blocked without authenticated session."
+			});
+			return {
+				success: false,
+				message: "Authenticate before retrying failed operations.",
+				retriedCount: 0
+			};
+		}
 
 		if (stateBeforeRetry.isOffline) {
 			return {
@@ -1737,6 +2213,12 @@ export const usePortfolioStore = create<PortfolioStore>()(
 			};
 		});
 
+		const retryState = get();
+		await persistAccountSyncArtifacts({
+			session: retryState.authSession,
+			state: retryState
+		});
+
 		get().setOffline(false);
 
 		return {
@@ -1756,6 +2238,20 @@ export const usePortfolioStore = create<PortfolioStore>()(
 
 		if (isOffline) {
 			set({ isOffline: true });
+			return;
+		}
+
+		if (!hasAuthenticatedSession(currentState.authSession)) {
+			set({
+				isOffline: false,
+				isSyncDispatching: false,
+				sessionGuardMessage: "Reconnect sync blocked. Authenticate to dispatch queued operations.",
+				refreshError: queuedPendingCount > 0
+					? "Queued operations are account-scoped and require authentication before dispatch."
+					: "Sync requires an authenticated session.",
+				isDataStale: queuedPendingCount > 0,
+				pendingSyncCount: queuedPendingCount
+			});
 			return;
 		}
 
@@ -1944,6 +2440,7 @@ export const usePortfolioStore = create<PortfolioStore>()(
 				isSyncDispatching: false,
 				pendingSyncCount: remainingPending,
 				isDataStale: remainingPending > 0,
+				sessionGuardMessage: null,
 				refreshError:
 					failedCount > 0
 						? `${failedCount} queued write${failedCount === 1 ? "" : "s"} failed to sync. Use Retry failed operations after verifying connectivity.`
@@ -1962,42 +2459,49 @@ export const usePortfolioStore = create<PortfolioStore>()(
 				],
 				lastUpdatedAt: finishedAt.toISOString()
 			}));
+
+			const afterDispatchState = get();
+			await persistAccountSyncArtifacts({
+				session: afterDispatchState.authSession,
+				state: afterDispatchState
+			});
+
+			await persistSecureSessionArtifacts({
+				session: afterDispatchState.authSession,
+				lastSyncOutcome: failedCount > 0 ? "failed" : "success",
+				failedOperationCount: failedCount
+			});
 		})();
 	},
-	setDataStale: (isDataStale) => set({ isDataStale }),
-	setSelectedAssetClass: (selectedAssetClass) => set({ selectedAssetClass })
-}), {
-	name: "portfolio-tracker-store",
-	storage: createJSONStorage(() => AsyncStorage),
-	partialize: (state) => ({
-		portfolioName: state.portfolioName,
-		holdings: state.holdings,
-		totalValue: state.totalValue,
-		overallGainLoss: state.overallGainLoss,
-		overallGainLossPercent: state.overallGainLossPercent,
-		dayChange: state.dayChange,
-		dayChangePercent: state.dayChangePercent,
-		pricingStatusMessage: state.pricingStatusMessage,
-		unrealizedGainLoss: state.unrealizedGainLoss,
-		unrealizedGainLossPercent: state.unrealizedGainLossPercent,
-		realizedGainLoss: state.realizedGainLoss,
-		realizedCostBasis: state.realizedCostBasis,
-		realizedGainLossPercent: state.realizedGainLossPercent,
-		realizedGainLossBySymbol: state.realizedGainLossBySymbol,
-		combinedGainLoss: state.combinedGainLoss,
-		combinedGainLossPercent: state.combinedGainLossPercent,
-		unrealizedGainLossBySymbol: state.unrealizedGainLossBySymbol,
-		combinedGainLossBySymbol: state.combinedGainLossBySymbol,
-		guardedOfflineQueue: state.guardedOfflineQueue,
-		selectedAssetClass: state.selectedAssetClass,
-		assetClassSummaries: state.assetClassSummaries,
-		activities: state.activities,
-		transactions: state.transactions,
-		sellTransactions: state.sellTransactions,
-		auditRecords: state.auditRecords,
-		isOffline: state.isOffline,
-		isDataStale: state.isDataStale,
-		lastUpdatedAt: state.lastUpdatedAt,
-		pendingSyncCount: state.pendingSyncCount
+		setDataStale: (isDataStale) => set({ isDataStale }),
+		setSelectedAssetClass: (selectedAssetClass) => {
+			set({ selectedAssetClass });
+
+			void (async () => {
+				const nextState = get();
+				await persistAccountSyncArtifacts({
+					session: nextState.authSession,
+					state: nextState
+				});
+			})();
+		}
 	})
-}));
+);
+
+export async function bootstrapPortfolioStore() {
+	const session = await loadAuthenticatedSession();
+
+	if (!session) {
+		usePortfolioStore.setState({ isLoading: false });
+		return;
+	}
+
+	const accountSnapshot = await loadPersistedAccountSnapshot(session.accountId);
+
+	usePortfolioStore.setState({
+		...(accountSnapshot ?? createBaselineAccountSnapshot()),
+		authSession: session,
+		sessionGuardMessage: null,
+		isLoading: false
+	});
+}

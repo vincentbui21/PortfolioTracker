@@ -36,12 +36,17 @@ export default function DashboardScreen() {
   const isLocalActionPending = usePortfolioStore((state) => state.isLocalActionPending);
   const isOffline = usePortfolioStore((state) => state.isOffline);
   const isSyncDispatching = usePortfolioStore((state) => state.isSyncDispatching);
+  const authSession = usePortfolioStore((state) => state.authSession);
+  const sessionGuardMessage = usePortfolioStore((state) => state.sessionGuardMessage);
   const isDataStale = usePortfolioStore((state) => state.isDataStale);
   const pendingSyncCount = usePortfolioStore((state) => state.pendingSyncCount);
   const refreshError = usePortfolioStore((state) => state.refreshError);
   const pricingStatusMessage = usePortfolioStore((state) => state.pricingStatusMessage);
   const lastUpdatedAt = usePortfolioStore((state) => state.lastUpdatedAt);
   const refreshPortfolio = usePortfolioStore((state) => state.refreshPortfolio);
+  const startAuthenticatedSession = usePortfolioStore((state) => state.startAuthenticatedSession);
+  const endAuthenticatedSession = usePortfolioStore((state) => state.endAuthenticatedSession);
+  const restoreAccountSyncArtifacts = usePortfolioStore((state) => state.restoreAccountSyncArtifacts);
   const addBuyTransaction = usePortfolioStore((state) => state.addBuyTransaction);
   const addSellTransaction = usePortfolioStore((state) => state.addSellTransaction);
   const editTransaction = usePortfolioStore((state) => state.editTransaction);
@@ -121,6 +126,9 @@ export default function DashboardScreen() {
   const [sellTradeDate, setSellTradeDate] = useState(getTodayDateIso());
   const [sellFeedback, setSellFeedback] = useState<string | null>(null);
   const [recoveryFeedback, setRecoveryFeedback] = useState<string | null>(null);
+  const [authFeedback, setAuthFeedback] = useState<string | null>(null);
+  const [sessionAccountId, setSessionAccountId] = useState("primary-account");
+  const [sessionToken, setSessionToken] = useState("demo-session-token");
   const [guardedConfirmation, setGuardedConfirmation] = useState<GuardedConfirmationState | null>(null);
 
   useEffect(() => {
@@ -314,6 +322,26 @@ export default function DashboardScreen() {
     setRecoveryFeedback(null);
     const result = await retryFailedQueueDispatch();
     setRecoveryFeedback(result.message);
+  }
+
+  async function handleStartAuthenticatedSession() {
+    setAuthFeedback(null);
+    const result = await startAuthenticatedSession({
+      accountId: sessionAccountId,
+      sessionToken
+    });
+    setAuthFeedback(result.message);
+  }
+
+  async function handleEndAuthenticatedSession() {
+    await endAuthenticatedSession();
+    setAuthFeedback("Authenticated sync session ended.");
+  }
+
+  async function handleRestoreAccountSyncArtifacts() {
+    setAuthFeedback(null);
+    const result = await restoreAccountSyncArtifacts();
+    setAuthFeedback(result.message);
   }
 
   if (isLoading) {
@@ -537,6 +565,90 @@ export default function DashboardScreen() {
               <SummaryCard label="Tracked risk" value="Moderate" accessibilityHint="Current portfolio risk posture."
               />
             </View>
+
+            <GlassCard
+              style={styles.syncWarningCard}
+              accessible
+              accessibilityRole="summary"
+              accessibilityLabel={authSession ? `Authenticated sync session for ${authSession.accountId}.` : "No authenticated sync session."}
+              accessibilityHint="Sync and restore operations require an authenticated account session."
+            >
+              <Text style={styles.syncWarningTitle}>Session guard</Text>
+              <Text style={styles.syncWarningBody}>
+                {authSession
+                  ? `Authenticated as ${authSession.accountId}. Sync paths are namespaced by account.`
+                  : "Authenticate to enable sync dispatch and restore operations."}
+              </Text>
+              <View style={styles.formField}>
+                <FieldLabel label="Account id" />
+                <TextInput
+                  value={sessionAccountId}
+                  onChangeText={setSessionAccountId}
+                  placeholder="account-id"
+                  placeholderTextColor={colors.textSubtle}
+                  autoCorrect={false}
+                  autoCapitalize="none"
+                  style={styles.formInput}
+                />
+              </View>
+              <View style={styles.formField}>
+                <FieldLabel label="Session token" />
+                <TextInput
+                  value={sessionToken}
+                  onChangeText={setSessionToken}
+                  placeholder="token"
+                  placeholderTextColor={colors.textSubtle}
+                  autoCorrect={false}
+                  autoCapitalize="none"
+                  secureTextEntry
+                  style={styles.formInput}
+                />
+              </View>
+              <View style={styles.transactionRowActions}>
+                <Pressable
+                  onPress={() => {
+                    void handleStartAuthenticatedSession();
+                  }}
+                  style={({ pressed }) => [styles.recoveryRetryAction, pressed && !isReducedMotionEnabled ? styles.inlineActionPressed : undefined]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Start authenticated sync session"
+                >
+                  <Text style={styles.recoveryRetryActionText}>Authenticate sync session</Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => {
+                    void handleRestoreAccountSyncArtifacts();
+                  }}
+                  style={({ pressed }) => [styles.inlineAction, pressed && !isReducedMotionEnabled ? styles.inlineActionPressed : undefined]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Restore account sync artifacts"
+                  disabled={!authSession || isSyncDispatching}
+                >
+                  <Text style={styles.inlineActionText}>Restore account sync data</Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => {
+                    void handleEndAuthenticatedSession();
+                  }}
+                  style={({ pressed }) => [styles.inlineDangerAction, pressed && !isReducedMotionEnabled ? styles.inlineActionPressed : undefined]}
+                  accessibilityRole="button"
+                  accessibilityLabel="End authenticated sync session"
+                  disabled={!authSession}
+                >
+                  <Text style={styles.inlineDangerActionText}>End session</Text>
+                </Pressable>
+              </View>
+              {sessionGuardMessage ? (
+                <Text style={styles.retryHint} accessibilityRole="status" accessibilityLiveRegion="polite">
+                  {sessionGuardMessage}
+                </Text>
+              ) : null}
+              {authFeedback ? (
+                <Text style={styles.retryHint} accessibilityRole="status" accessibilityLiveRegion="polite">
+                  {authFeedback}
+                </Text>
+              ) : null}
+            </GlassCard>
 
             {syncWarningMessage ? (
               <GlassCard
