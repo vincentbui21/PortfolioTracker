@@ -5,14 +5,22 @@ import { Screen } from "@/src/components/screen";
 import { GlassCard } from "@/src/components/glass-card";
 import { DashboardSkeleton } from "@/src/components/loading-states";
 import { MoneyText } from "@/src/components/money-text";
+import { QuantityUnitSelector } from "@/src/components/quantity-unit-selector";
 import { TrustStrip } from "@/src/components/trust-strip";
 import { usePortfolioStore } from "@/src/state/use-portfolio-store";
 import { colors, radius, spacing, touchTargets, typography } from "@/src/theme/design-tokens";
-import { ActivityIndicator, Animated, Easing, Modal, Platform, Pressable, ScrollView, StyleProp, StyleSheet, Text, TextInput, TextStyle, View, useWindowDimensions } from "react-native";
+import { ActivityIndicator, Alert, Animated, Easing, Modal, Platform, Pressable, ScrollView, StyleProp, StyleSheet, Text, TextInput, TextStyle, View, useWindowDimensions } from "react-native";
 import Svg, { Circle, Path } from "react-native-svg";
 
 import { breakpoints } from "@/src/theme/design-tokens";
 import { useReducedMotion } from "@/src/hooks/use-reduced-motion";
+import {
+  convertFromBaseQuantity,
+  getDefaultQuantityUnit,
+  getQuantityUnitLabel,
+  type QuantityUnit
+} from "@/src/data/asset-units";
+import { EARLY_WITHDRAWAL_ANNUAL_RATE_PERCENT, deriveCashPosition, estimateCashWithdrawal } from "@/src/data/cash-interest";
 
 type GuardedConfirmationState = {
   action: "edit" | "delete";
@@ -36,7 +44,7 @@ export default function DashboardScreen() {
   const totalValue = usePortfolioStore((state) => state.totalValue);
   const combinedGainLoss = usePortfolioStore((state) => state.combinedGainLoss);
   const combinedGainLossPercent = usePortfolioStore((state) => state.combinedGainLossPercent);
-  const holdingsCount = usePortfolioStore((state) => state.holdings.length);
+  const holdingsCount = usePortfolioStore((state) => state.holdings.filter((holding) => holding.shares > 0 || holding.costBasis > 0).length);
   const isLoading = usePortfolioStore((state) => state.isLoading);
   const isRefreshing = usePortfolioStore((state) => state.isRefreshing);
   const isLocalActionPending = usePortfolioStore((state) => state.isLocalActionPending);
@@ -52,11 +60,12 @@ export default function DashboardScreen() {
   const addSellTransaction = usePortfolioStore((state) => state.addSellTransaction);
   const editTransaction = usePortfolioStore((state) => state.editTransaction);
   const deleteTransaction = usePortfolioStore((state) => state.deleteTransaction);
+  const setCashMaturityDecision = usePortfolioStore((state) => state.setCashMaturityDecision);
+  const cashMaturityDecisions = usePortfolioStore((state) => state.cashMaturityDecisions);
   const retryFailedQueueDispatch = usePortfolioStore((state) => state.retryFailedQueueDispatch);
   const transactions = usePortfolioStore((state) => state.transactions);
   const sellTransactions = usePortfolioStore((state) => state.sellTransactions);
   const guardedOfflineQueue = usePortfolioStore((state) => state.guardedOfflineQueue);
-  const auditRecords = usePortfolioStore((state) => state.auditRecords);
   const selectedAssetClass = usePortfolioStore((state) => state.selectedAssetClass);
   const setSelectedAssetClass = usePortfolioStore((state) => state.setSelectedAssetClass);
   const assetClassSummaries = usePortfolioStore((state) => state.assetClassSummaries);
@@ -76,10 +85,6 @@ export default function DashboardScreen() {
     () => sellTransactions.map((transaction) => `${transaction.id}:${transaction.syncStatus ?? "synced"}`).join("|"),
     [sellTransactions]
   );
-  const auditListMotionTrigger = useMemo(
-    () => auditRecords.map((record) => `${record.id}:${record.timestamp}`).join("|"),
-    [auditRecords]
-  );
   const queuedGuardedEntries = useMemo(
     () => guardedOfflineQueue
       .filter((entry) => entry.status !== "success")
@@ -87,7 +92,9 @@ export default function DashboardScreen() {
     [guardedOfflineQueue]
   );
   const latestCriticalSyncNotifications = useMemo(
-    () => criticalSyncNotifications.slice(0, 3),
+    () => criticalSyncNotifications
+      .filter((notification) => notification.kind !== "milestone-net-worth" && notification.kind !== "milestone-drawdown")
+      .slice(0, 3),
     [criticalSyncNotifications]
   );
   const failedQueueSummary = useMemo(() => {
@@ -105,8 +112,12 @@ export default function DashboardScreen() {
   const freshnessLabel = lastUpdatedAt ? formatRefreshTime(lastUpdatedAt) : "No refresh completed yet";
   const portfolioPerformanceTone = combinedGainLoss >= 0 ? "gain" : "loss";
   const portfolioPerformanceArrow = combinedGainLoss >= 0 ? "↑" : "↓";
+  const visiblePricingStatusMessage = pricingStatusMessage && !isRefreshBlockedMessage(pricingStatusMessage)
+    ? pricingStatusMessage
+    : null;
+  const visibleRefreshError = refreshError && !isRefreshBlockedMessage(refreshError) ? refreshError : null;
   const investedByAssetType = useMemo(() => {
-    const labelByKey = assetClassSummaries.reduce<Record<"equities" | "etfs" | "cash", string>>(
+    const labelByKey = assetClassSummaries.reduce<Record<"funds" | "gold" | "etfs" | "cash", string>>(
       (accumulator, summary) => {
         if (summary.key !== "all") {
           accumulator[summary.key] = summary.label;
@@ -115,28 +126,24 @@ export default function DashboardScreen() {
         return accumulator;
       },
       {
-        equities: "Equities",
+        funds: "Funds",
+        gold: "Gold",
         etfs: "ETFs",
         cash: "Cash"
       }
     );
     const totals = holdings.reduce(
       (accumulator, holding) => {
-        if (holding.symbol === "CASH") {
-          accumulator.cash += holding.costBasis;
-          return accumulator;
-        }
+        const currentValue = holding.symbol === "CASH"
+          ? Math.max(holding.shares * holding.price, holding.costBasis)
+          : holding.shares * holding.price;
 
-        if (holding.symbol === "VTI") {
-          accumulator.etfs += holding.costBasis;
-          return accumulator;
-        }
-
-        accumulator.equities += holding.costBasis;
+        accumulator[getAssetBreakdownKey(holding.symbol)] += currentValue;
         return accumulator;
       },
       {
-        equities: 0,
+        funds: 0,
+        gold: 0,
         etfs: 0,
         cash: 0
       }
@@ -144,10 +151,16 @@ export default function DashboardScreen() {
 
     return [
       {
-        key: "equities" as const,
-        label: labelByKey.equities,
-        amount: totals.equities,
-        color: "#F2D4A5"
+        key: "funds" as const,
+        label: labelByKey.funds,
+        amount: totals.funds,
+        color: "#67D4FF"
+      },
+      {
+        key: "gold" as const,
+        label: labelByKey.gold,
+        amount: totals.gold,
+        color: "#F2D46B"
       },
       {
         key: "etfs" as const,
@@ -179,20 +192,24 @@ export default function DashboardScreen() {
         ? `${pendingSyncCount} queued operation${pendingSyncCount === 1 ? "" : "s"} are waiting to sync after reconnect.`
       : null;
   const syncWarningBadgeText = isSyncDispatching ? "Syncing queue" : "Pending sync";
-  const buySymbols = holdings.filter((holding) => holding.symbol !== "CASH").map((holding) => holding.symbol);
+  const buySymbols = holdings.map((holding) => holding.symbol);
   const defaultBuySymbol = buySymbols[0] ?? "";
   const [isTransactionFormVisible, setIsTransactionFormVisible] = useState(false);
   const [buySymbol, setBuySymbol] = useState(defaultBuySymbol);
+  const [buyQuantityUnit, setBuyQuantityUnit] = useState<QuantityUnit>(getDefaultQuantityUnit(defaultBuySymbol || "DCDS"));
   const [buyQuantity, setBuyQuantity] = useState("");
   const [buyInvestedAmount, setBuyInvestedAmount] = useState("");
   const [buyTradeDate, setBuyTradeDate] = useState(getTodayDateIso());
-  const [buyAcquisitionFees, setBuyAcquisitionFees] = useState("0.00");
+  const [buyAcquisitionFees, setBuyAcquisitionFees] = useState("0");
+  const [buyCashInterestRate, setBuyCashInterestRate] = useState("");
+  const [buyCashTermMonths, setBuyCashTermMonths] = useState("");
   const [buyFeedback, setBuyFeedback] = useState<string | null>(null);
   const [editingTransactionId, setEditingTransactionId] = useState<string | null>(null);
-  const sellSymbols = holdings.filter((holding) => holding.symbol !== "CASH" && holding.shares > 0).map((holding) => holding.symbol);
-  const defaultSellSymbol = sellSymbols[0] ?? "";
+  const sellSymbols = holdings.map((holding) => holding.symbol);
+  const defaultSellSymbol = holdings.find((holding) => holding.shares > 0 || holding.costBasis > 0)?.symbol ?? sellSymbols[0] ?? "";
   const [isSellFormVisible, setIsSellFormVisible] = useState(false);
   const [sellSymbol, setSellSymbol] = useState(defaultSellSymbol);
+  const [sellQuantityUnit, setSellQuantityUnit] = useState<QuantityUnit>(getDefaultQuantityUnit(defaultSellSymbol || "DCDS"));
   const [sellQuantity, setSellQuantity] = useState("");
   const [sellProceeds, setSellProceeds] = useState("");
   const [sellTradeDate, setSellTradeDate] = useState(getTodayDateIso());
@@ -200,11 +217,52 @@ export default function DashboardScreen() {
   const [recoveryFeedback, setRecoveryFeedback] = useState<string | null>(null);
   const [guardedConfirmation, setGuardedConfirmation] = useState<GuardedConfirmationState | null>(null);
   const [refreshBlockDialog, setRefreshBlockDialog] = useState<RefreshDialogState | null>(null);
+  const [completionDialog, setCompletionDialog] = useState<RefreshDialogState | null>(null);
+  const isBuyCashSelected = buySymbol === "CASH";
+  const isSellCashSelected = sellSymbol === "CASH";
+  const cashPositionSummary = useMemo(() => deriveCashPosition({
+    transactions,
+    sellTransactions,
+    decisions: cashMaturityDecisions,
+    asOfDate: getTodayDateIso()
+  }), [cashMaturityDecisions, sellTransactions, transactions]);
+  const cashBuyEstimate = useMemo(() => {
+    if (!isBuyCashSelected) {
+      return null;
+    }
+
+    const principal = parseCurrencyInput(buyInvestedAmount);
+    const annualInterestRate = Number(buyCashInterestRate);
+    const termMonths = Number(buyCashTermMonths);
+
+    if (!principal || !annualInterestRate || !termMonths) {
+      return null;
+    }
+
+    return estimateCashDepositProjection({ principal, annualInterestRate, termMonths });
+  }, [buyCashInterestRate, buyCashTermMonths, buyInvestedAmount, isBuyCashSelected]);
+  const cashSellPreview = useMemo(() => {
+    if (!isSellCashSelected) {
+      return null;
+    }
+
+    const withdrawalAmount = parseCurrencyInput(sellQuantity);
+
+    if (!withdrawalAmount || !sellTradeDate) {
+      return null;
+    }
+
+    return estimateCashWithdrawal({
+      transactions,
+      sellTransactions,
+      withdrawalAmount,
+      withdrawalDate: sellTradeDate
+    });
+  }, [isSellCashSelected, sellQuantity, sellTradeDate, sellTransactions, transactions]);
+  const nextCashActionLine = useMemo(() => cashPositionSummary.maturitySchedule.find((line) => (
+    line.status === "matured" || getDaysUntilDate(line.maturityDate) <= 7
+  )) ?? null, [cashPositionSummary]);
   const hasAuthenticatedSession = Boolean(authSession?.accountId);
-  const visiblePricingStatusMessage = pricingStatusMessage && !isRefreshBlockedMessage(pricingStatusMessage)
-    ? pricingStatusMessage
-    : null;
-  const visibleRefreshError = refreshError && !isRefreshBlockedMessage(refreshError) ? refreshError : null;
 
   useEffect(() => {
     if (buySymbols.length > 0 && !buySymbols.includes(buySymbol)) {
@@ -213,10 +271,22 @@ export default function DashboardScreen() {
   }, [buySymbols, buySymbol]);
 
   useEffect(() => {
+    if (buySymbol && !editingTransactionId) {
+      setBuyQuantityUnit(getDefaultQuantityUnit(buySymbol));
+    }
+  }, [buySymbol, editingTransactionId]);
+
+  useEffect(() => {
     if (sellSymbols.length > 0 && !sellSymbols.includes(sellSymbol)) {
       setSellSymbol(sellSymbols[0]);
     }
   }, [sellSymbols, sellSymbol]);
+
+  useEffect(() => {
+    if (sellSymbol) {
+      setSellQuantityUnit(getDefaultQuantityUnit(sellSymbol));
+    }
+  }, [sellSymbol]);
 
   useEffect(() => {
     if (!refreshError || !isRefreshBlockedMessage(refreshError)) {
@@ -234,14 +304,18 @@ export default function DashboardScreen() {
 
   function resetTransactionForm() {
     setBuyQuantity("");
+    setBuyQuantityUnit(getDefaultQuantityUnit(buySymbol || defaultBuySymbol || "DCDS"));
     setBuyInvestedAmount("");
-    setBuyAcquisitionFees("0.00");
+    setBuyAcquisitionFees("0");
+    setBuyCashInterestRate("");
+    setBuyCashTermMonths("");
     setBuyTradeDate(getTodayDateIso());
     setEditingTransactionId(null);
   }
 
   function resetSellForm() {
     setSellQuantity("");
+    setSellQuantityUnit(getDefaultQuantityUnit(sellSymbol || defaultSellSymbol || "DCDS"));
     setSellProceeds("");
     setSellTradeDate(getTodayDateIso());
   }
@@ -257,23 +331,22 @@ export default function DashboardScreen() {
     setIsTransactionFormVisible(true);
     setEditingTransactionId(transaction.id);
     setBuySymbol(transaction.symbol);
-    setBuyQuantity(transaction.quantity.toFixed(4));
-    setBuyInvestedAmount(transaction.investedAmount.toFixed(2));
+    setBuyQuantityUnit(getDefaultQuantityUnit(transaction.symbol));
+    setBuyQuantity(
+      transaction.symbol === "CASH"
+        ? formatCurrencyInput(transaction.investedAmount)
+        : convertFromBaseQuantity(transaction.symbol, transaction.quantity, transaction.quantityUnit).toFixed(4)
+    );
+    setBuyQuantityUnit(transaction.quantityUnit ?? getDefaultQuantityUnit(transaction.symbol));
+    setBuyInvestedAmount(formatCurrencyInput(transaction.investedAmount));
     setBuyTradeDate(transaction.tradeDate);
-    setBuyAcquisitionFees(transaction.acquisitionFees.toFixed(2));
+    setBuyAcquisitionFees(formatCurrencyInput(transaction.acquisitionFees));
+    setBuyCashInterestRate(transaction.symbol === "CASH" && transaction.cashAnnualInterestRate ? String(transaction.cashAnnualInterestRate) : "");
+    setBuyCashTermMonths(transaction.symbol === "CASH" && transaction.cashTermMonths ? String(transaction.cashTermMonths) : "");
     setBuyFeedback("Editing existing transaction. Save to apply changes.");
   }
 
   function handleRefreshAction() {
-    if (!hasAuthenticatedSession) {
-      setRefreshBlockDialog({
-        title: "Refresh requires sign-in",
-        message: "Live pricing refresh is available after you sign in with an authenticated account.",
-        guidance: "Open Settings to authenticate, then return and tap Refresh values again."
-      });
-      return;
-    }
-
     if (isOffline) {
       setRefreshBlockDialog({
         title: "Refresh unavailable offline",
@@ -311,16 +384,59 @@ export default function DashboardScreen() {
     setBuyFeedback(result.message);
   }
 
+  function showCompletionConfirmation(title: string, message: string, guidance: string) {
+    if (Platform.OS === "web") {
+      setCompletionDialog({ title, message, guidance });
+      return;
+    }
+
+    Alert.alert(title, `${message}\n\n${guidance}`);
+  }
+
+  async function handleCashMaturityAction(action: "reinvest" | "withdraw") {
+    if (!nextCashActionLine) {
+      return;
+    }
+
+    const result = await setCashMaturityDecision({
+      lotId: nextCashActionLine.lotId,
+      maturityDate: nextCashActionLine.maturityDate,
+      action
+    });
+
+    if (!result.success) {
+      setSellFeedback(result.message);
+      return;
+    }
+
+    showCompletionConfirmation(
+      action === "reinvest" ? "Reinvestment confirmed" : "Withdrawal confirmed",
+      result.message,
+      action === "reinvest" ? "The deposit will roll into the next term at maturity." : "The deposit will be taken out of bank cash at maturity."
+    );
+  }
+
   async function handleSaveSellTransaction() {
-    const quantity = Number(sellQuantity);
-    const proceeds = Number(sellProceeds);
+    const isCashWithdrawal = sellSymbol === "CASH";
+    const quantity = isCashWithdrawal ? parseCurrencyInput(sellQuantity) : Number(sellQuantity);
+    const proceeds = isCashWithdrawal ? cashSellPreview?.payout ?? 0 : parseCurrencyInput(sellProceeds);
 
     if (!sellSymbol) {
       setSellFeedback("Choose an asset before saving.");
       return;
     }
 
-    if (!sellQuantity || !sellProceeds || !sellTradeDate) {
+    if (isCashWithdrawal) {
+      if (!sellQuantity || !sellTradeDate) {
+        setSellFeedback("Complete withdrawal amount and date.");
+        return;
+      }
+
+      if (!cashSellPreview?.isFullyCovered) {
+        setSellFeedback(`You can only withdraw up to ${formatCurrencyNumber(cashSellPreview?.principalAvailable ?? 0)} ₫ of bank principal.`);
+        return;
+      }
+    } else if (!sellQuantity || !sellProceeds || !sellTradeDate) {
       setSellFeedback("Complete quantity, proceeds, and date.");
       return;
     }
@@ -328,6 +444,7 @@ export default function DashboardScreen() {
     const result = await addSellTransaction({
       symbol: sellSymbol,
       quantity,
+      quantityUnit: sellQuantityUnit,
       proceeds,
       tradeDate: sellTradeDate
     });
@@ -338,21 +455,30 @@ export default function DashboardScreen() {
     }
 
     setSellFeedback(result.message);
+    showCompletionConfirmation(isCashWithdrawal ? "Withdrawal saved" : "Sell saved", result.message, isCashWithdrawal ? "Your cash withdrawal has been saved successfully." : "Your sell record has been saved successfully.");
     resetSellForm();
     setIsSellFormVisible(false);
   }
 
   async function handleSaveBuyTransaction() {
-    const quantity = Number(buyQuantity);
-    const investedAmount = Number(buyInvestedAmount);
-    const acquisitionFees = Number(buyAcquisitionFees);
+    const isCashDeposit = buySymbol === "CASH";
+    const investedAmount = parseCurrencyInput(buyInvestedAmount);
+    const quantity = isCashDeposit ? investedAmount : Number(buyQuantity);
+    const acquisitionFees = isCashDeposit ? 0 : parseCurrencyInput(buyAcquisitionFees);
+    const cashAnnualInterestRate = Number(buyCashInterestRate);
+    const cashTermMonths = Number(buyCashTermMonths);
 
     if (!buySymbol) {
       setBuyFeedback("Choose an asset before saving.");
       return;
     }
 
-    if (!buyQuantity || !buyInvestedAmount || !buyTradeDate || !buyAcquisitionFees) {
+    if (isCashDeposit) {
+      if (!buyInvestedAmount || !buyTradeDate || !buyCashInterestRate || !buyCashTermMonths) {
+        setBuyFeedback("Complete deposit amount, annual interest, term, and date.");
+        return;
+      }
+    } else if (!buyQuantity || !buyInvestedAmount || !buyTradeDate || !buyAcquisitionFees) {
       setBuyFeedback("Complete quantity, invested amount, date, and acquisition fees.");
       return;
     }
@@ -361,17 +487,23 @@ export default function DashboardScreen() {
       ? await editTransaction({
           transactionId: editingTransactionId,
           quantity,
+          quantityUnit: buyQuantityUnit,
           investedAmount,
           tradeDate: buyTradeDate,
           acquisitionFees,
+          cashAnnualInterestRate: isCashDeposit ? cashAnnualInterestRate : undefined,
+          cashTermMonths: isCashDeposit ? cashTermMonths : undefined,
           offlineGuardAcknowledged: false
         })
       : await addBuyTransaction({
           symbol: buySymbol,
           quantity,
+          quantityUnit: buyQuantityUnit,
           investedAmount,
           tradeDate: buyTradeDate,
-          acquisitionFees
+          acquisitionFees,
+          cashAnnualInterestRate: isCashDeposit ? cashAnnualInterestRate : undefined,
+          cashTermMonths: isCashDeposit ? cashTermMonths : undefined
         });
 
     if (!result.success && result.guardrail?.class === "guarded" && result.guardrail.requiresConfirmation && editingTransactionId) {
@@ -390,6 +522,11 @@ export default function DashboardScreen() {
     }
 
     setBuyFeedback(result.message);
+    showCompletionConfirmation(
+      editingTransactionId ? "Transaction updated" : "Buy saved",
+      result.message,
+      editingTransactionId ? "Your changes were saved successfully." : "Your buy record has been saved successfully."
+    );
     resetTransactionForm();
     setIsTransactionFormVisible(false);
   }
@@ -411,15 +548,19 @@ export default function DashboardScreen() {
       return;
     }
 
-    const quantity = Number(buyQuantity);
-    const investedAmount = Number(buyInvestedAmount);
-    const acquisitionFees = Number(buyAcquisitionFees);
+    const isCashDeposit = buySymbol === "CASH";
+    const investedAmount = parseCurrencyInput(buyInvestedAmount);
+    const quantity = isCashDeposit ? investedAmount : Number(buyQuantity);
+    const acquisitionFees = isCashDeposit ? 0 : parseCurrencyInput(buyAcquisitionFees);
     const result = await editTransaction({
       transactionId: guardedConfirmation.transactionId,
       quantity,
+      quantityUnit: buyQuantityUnit,
       investedAmount,
       tradeDate: buyTradeDate,
       acquisitionFees,
+      cashAnnualInterestRate: isCashDeposit ? Number(buyCashInterestRate) : undefined,
+      cashTermMonths: isCashDeposit ? Number(buyCashTermMonths) : undefined,
       offlineGuardAcknowledged: true
     });
 
@@ -431,6 +572,7 @@ export default function DashboardScreen() {
     }
 
     setBuyFeedback(result.message);
+    showCompletionConfirmation("Transaction updated", result.message, "Your changes were saved successfully.");
     resetTransactionForm();
     setIsTransactionFormVisible(false);
   }
@@ -465,6 +607,19 @@ export default function DashboardScreen() {
         <View style={[styles.primaryColumn, isExpanded && styles.primaryColumnExpanded]}>
           <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
             <TrustStrip />
+            {nextCashActionLine ? (
+              <GlassCard style={styles.cashMaturityNoticeCard} accessible accessibilityRole="alert" accessibilityLabel={`Cash deposit maturity reminder for ${formatDisplayDate(nextCashActionLine.maturityDate)}.`}>
+                <Text style={styles.cashMaturityNoticeTitle}>Cash maturity reminder</Text>
+                <Text style={styles.cashMaturityNoticeBody}>
+                  {nextCashActionLine.status === "matured"
+                    ? `A bank deposit matured on ${formatDisplayDate(nextCashActionLine.maturityDate)}.`
+                    : `A bank deposit will mature on ${formatDisplayDate(nextCashActionLine.maturityDate)} within the next 7 days.`}
+                  {nextCashActionLine.decidedAction
+                    ? ` Saved choice: ${nextCashActionLine.decidedAction === "reinvest" ? "reinvest it" : "take money out"}.`
+                    : " Choose whether to reinvest it or take the money out."}
+                </Text>
+              </GlassCard>
+            ) : null}
             <View style={styles.pageHeader}>
               <Text style={styles.pageEyebrow}>Portfolio overview</Text>
               <Text style={styles.pageTitle}>{portfolioName}</Text>
@@ -475,7 +630,7 @@ export default function DashboardScreen() {
               style={styles.heroCard}
               accessible
               accessibilityRole="summary"
-              accessibilityLabel={`Total asset value ${formatVndValue(totalValue)} VND. Portfolio ${combinedGainLoss >= 0 ? "profit" : "loss"} ${Math.abs(combinedGainLoss).toFixed(2)} dollars with ${Math.abs(combinedGainLossPercent).toFixed(2)} percent change.`}
+              accessibilityLabel={`Total asset value ${formatCurrencyValue(totalValue, { minimumFractionDigits: 0, maximumFractionDigits: 0 })}. Portfolio ${combinedGainLoss >= 0 ? "profit" : "loss"} ${formatCurrencyValue(Math.abs(combinedGainLoss))} with ${Math.abs(combinedGainLossPercent).toFixed(2)} percent change.`}
               accessibilityHint="Primary valuation card with the latest portfolio total and daily change."
             >
               <Text style={styles.heroLabel}>Total asset</Text>
@@ -510,7 +665,8 @@ export default function DashboardScreen() {
                       <Text style={styles.investedLabel}>{assetType.label}</Text>
                     </View>
                     <MoneyText variant="medium" style={styles.investedAmount}>
-                      {formatCurrencyValue(assetType.amount)}
+                      {formatCurrencyNumber(assetType.amount)}
+                      <Text style={styles.investedAmountCurrency}> ₫</Text>
                     </MoneyText>
                   </View>
                 ))}
@@ -589,26 +745,44 @@ export default function DashboardScreen() {
                   <Text style={styles.guardrailBody}>{refreshBlockDialog?.message}</Text>
                   <Text style={styles.guardrailBody}>{refreshBlockDialog?.guidance}</Text>
                   <View style={styles.guardrailActions}>
-                    {!hasAuthenticatedSession ? (
-                      <Pressable
-                        onPress={() => {
-                          setRefreshBlockDialog(null);
-                          router.push("/(tabs)/settings" as never);
-                        }}
-                        style={({ pressed }) => [styles.guardrailConfirmAction, pressed && !isReducedMotionEnabled ? styles.inlineActionPressed : undefined]}
-                        accessibilityRole="button"
-                        accessibilityLabel="Open settings to sign in"
-                      >
-                        <Text style={styles.guardrailConfirmText}>Open settings</Text>
-                      </Pressable>
-                    ) : null}
                     <Pressable
                       onPress={() => setRefreshBlockDialog(null)}
-                      style={({ pressed }) => [styles.guardrailCancelAction, pressed && !isReducedMotionEnabled ? styles.inlineActionPressed : undefined]}
+                      style={({ pressed }) => [styles.guardrailConfirmAction, pressed && !isReducedMotionEnabled ? styles.inlineActionPressed : undefined]}
                       accessibilityRole="button"
-                      accessibilityLabel="Dismiss refresh guidance"
+                      accessibilityLabel="Confirm refresh guidance"
                     >
-                      <Text style={styles.guardrailCancelText}>Dismiss</Text>
+                      <Text style={styles.guardrailConfirmText}>Got it</Text>
+                    </Pressable>
+
+                  </View>
+                </GlassCard>
+              </View>
+            </Modal>
+
+            <Modal
+              animationType="fade"
+              transparent
+              visible={Boolean(completionDialog)}
+              onRequestClose={() => setCompletionDialog(null)}
+            >
+              <View style={styles.refreshDialogOverlay}>
+                <GlassCard
+                  style={styles.guardrailModalCard}
+                  accessible
+                  accessibilityRole="alert"
+                  accessibilityLabel={completionDialog?.title ?? "Transaction saved"}
+                >
+                  <Text style={styles.guardrailTitle}>{completionDialog?.title}</Text>
+                  <Text style={styles.guardrailBody}>{completionDialog?.message}</Text>
+                  <Text style={styles.guardrailBody}>{completionDialog?.guidance}</Text>
+                  <View style={styles.guardrailActions}>
+                    <Pressable
+                      onPress={() => setCompletionDialog(null)}
+                      style={({ pressed }) => [styles.guardrailConfirmAction, pressed && !isReducedMotionEnabled ? styles.inlineActionPressed : undefined]}
+                      accessibilityRole="button"
+                      accessibilityLabel="Dismiss save confirmation"
+                    >
+                      <Text style={styles.guardrailConfirmText}>Done</Text>
                     </Pressable>
                   </View>
                 </GlassCard>
@@ -622,7 +796,12 @@ export default function DashboardScreen() {
               accessibilityHint="Switch between portfolio asset-class summaries without losing the selected state."
               style={styles.assetTabsCard}
             >
-              <View style={styles.assetTabsRow}>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                style={styles.assetTabsScroll}
+                contentContainerStyle={styles.assetTabsRow}
+              >
                 {assetClassSummaries.map((summary) => (
                   <AssetTab
                     key={summary.key}
@@ -632,10 +811,10 @@ export default function DashboardScreen() {
                     disablePressMotion={isReducedMotionEnabled}
                   />
                 ))}
-              </View>
+              </ScrollView>
 
               <Animated.View style={getContextTransitionStyle(assetContextMotion)}>
-                <View style={styles.assetSelectedBlock} accessibilityRole="summary" accessibilityLabel={`${selectedAssetClassSummary.label} value ${selectedAssetClassSummary.value.toFixed(2)} dollars. Profit or loss ${selectedAssetClassSummary.gainLoss >= 0 ? "gain" : "loss"} ${Math.abs(selectedAssetClassSummary.gainLoss).toFixed(2)} dollars.`} accessibilityHint={Platform.OS === "web" ? undefined : "Selected asset-class summary for value and P/L context."}>
+                <View style={styles.assetSelectedBlock} accessibilityRole="summary" accessibilityLabel={selectedAssetClassSummary.key === "cash" ? `${selectedAssetClassSummary.label} value ${formatCurrencyValue(selectedAssetClassSummary.value)}. Estimated upcoming profit ${formatCurrencyValue(cashPositionSummary.estimatedProfit)}.` : `${selectedAssetClassSummary.label} value ${formatCurrencyValue(selectedAssetClassSummary.value)}. Profit or loss ${selectedAssetClassSummary.gainLoss >= 0 ? "gain" : "loss"} ${formatCurrencyValue(Math.abs(selectedAssetClassSummary.gainLoss))}.`} accessibilityHint={Platform.OS === "web" ? undefined : "Selected asset-class summary for value and profit context."}>
                   <View>
                     <Text style={styles.assetSelectedLabel}>{selectedAssetClassSummary.label}</Text>
                     <Text style={styles.assetSelectedHint}>Allocation context {selectedAssetClassSummary.allocation.toFixed(1)}%</Text>
@@ -644,16 +823,84 @@ export default function DashboardScreen() {
                   <View style={styles.assetSelectedMetrics}>
                     <View style={styles.assetMetric}>
                       <Text style={styles.assetMetricLabel}>Asset value</Text>
-                      <MoneyText variant="medium" style={styles.assetMetricValue}>
-                        ${selectedAssetClassSummary.value.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                      <MoneyText
+                        variant="medium"
+                        style={styles.assetMetricValue}
+                        numberOfLines={1}
+                        adjustsFontSizeToFit
+                        minimumFontScale={0.8}
+                      >
+                        {formatCurrencyNumber(selectedAssetClassSummary.key === "cash" ? cashPositionSummary.currentValue : selectedAssetClassSummary.value)}
+                        <Text style={styles.assetMetricCurrency}> ₫</Text>
                       </MoneyText>
                     </View>
-                    <View style={styles.assetMetric}>
-                      <Text style={styles.assetMetricLabel}>Asset P/L</Text>
-                      <MoneyText variant="medium" tone={selectedAssetClassSummary.gainLoss >= 0 ? "gain" : "loss"} style={styles.assetMetricValue}>
-                        {formatTrendLabel(selectedAssetClassSummary.gainLoss)} {formatCurrencySigned(selectedAssetClassSummary.gainLoss)}
-                      </MoneyText>
-                    </View>
+                    {selectedAssetClassSummary.key === "cash" ? (
+                      <View style={styles.assetMetric}>
+                        <Text style={styles.assetMetricLabel}>Estimated profit</Text>
+                        <View style={styles.cashScheduleList}>
+                          {cashPositionSummary.maturitySchedule.length > 0 ? cashPositionSummary.maturitySchedule.map((line) => (
+                            <Text key={`${line.lotId}-${line.maturityDate}`} style={styles.cashScheduleItem}>
+                              {formatCurrencyNumber(line.estimatedProfit)} ₫ - {formatDisplayDate(line.maturityDate)}
+                              {line.decidedAction ? ` • ${line.decidedAction === "reinvest" ? "reinvest selected" : "take-out selected"}` : line.status === "matured" ? " • awaiting action" : ""}
+                            </Text>
+                          )) : (
+                            <Text style={styles.summaryCopy}>No active cash deposits.</Text>
+                          )}
+                        </View>
+                        {nextCashActionLine ? (
+                          <View style={styles.cashActionRow}>
+                            <Pressable
+                              onPress={() => {
+                                void handleCashMaturityAction("reinvest");
+                              }}
+                              style={({ pressed }) => [
+                                styles.cashDecisionButton,
+                                nextCashActionLine.decidedAction === "reinvest" ? styles.cashDecisionButtonSelected : undefined,
+                                pressed && !isReducedMotionEnabled ? styles.inlineActionPressed : undefined
+                              ]}
+                              accessibilityRole="button"
+                              accessibilityLabel="Choose reinvestment"
+                            >
+                              <Text style={nextCashActionLine.decidedAction === "reinvest" ? styles.cashDecisionButtonTextSelected : styles.cashDecisionButtonText}>Reinvest it</Text>
+                            </Pressable>
+                            <Pressable
+                              onPress={() => {
+                                void handleCashMaturityAction("withdraw");
+                              }}
+                              style={({ pressed }) => [
+                                styles.cashDecisionButton,
+                                nextCashActionLine.decidedAction === "withdraw" ? styles.cashDecisionButtonSelected : undefined,
+                                pressed && !isReducedMotionEnabled ? styles.inlineActionPressed : undefined
+                              ]}
+                              accessibilityRole="button"
+                              accessibilityLabel="Choose take money out"
+                            >
+                              <Text style={nextCashActionLine.decidedAction === "withdraw" ? styles.cashDecisionButtonTextSelected : styles.cashDecisionButtonText}>Take money out</Text>
+                            </Pressable>
+                          </View>
+                        ) : null}
+                      </View>
+                    ) : (
+                      <View style={styles.assetMetric}>
+                        <Text style={styles.assetMetricLabel}>Asset P/L</Text>
+                        <View style={styles.assetMetricTrendRow}>
+                          <Text style={selectedAssetClassSummary.gainLoss >= 0 ? styles.assetMetricTrendUp : styles.assetMetricTrendDown}>
+                            {selectedAssetClassSummary.gainLoss >= 0 ? "↑" : "↓"}
+                          </Text>
+                          <MoneyText
+                            variant="medium"
+                            tone={selectedAssetClassSummary.gainLoss >= 0 ? "gain" : "loss"}
+                            style={styles.assetMetricValue}
+                            numberOfLines={1}
+                            adjustsFontSizeToFit
+                            minimumFontScale={0.8}
+                          >
+                            {formatCurrencyNumber(Math.abs(selectedAssetClassSummary.gainLoss))}
+                            <Text style={styles.assetMetricCurrency}> ₫</Text>
+                          </MoneyText>
+                        </View>
+                      </View>
+                    )}
                   </View>
                 </View>
               </Animated.View>
@@ -673,7 +920,7 @@ export default function DashboardScreen() {
                 accessible
                 accessibilityRole="summary"
                 accessibilityLabel={`${latestCriticalSyncNotifications.length} important alert${latestCriticalSyncNotifications.length === 1 ? "" : "s"} available.`}
-                accessibilityHint="Important alerts include sync recovery, restore status, and milestone notifications with quick links to relevant controls."
+                accessibilityHint="Important alerts include sync recovery and restore status with quick links to relevant controls."
               >
                 <Text style={styles.syncWarningTitle}>Important alerts</Text>
                 <View style={styles.transactionList}>
@@ -687,7 +934,6 @@ export default function DashboardScreen() {
                           </View>
                         </View>
                         <Text style={styles.transactionRowDetail}>{notification.message}</Text>
-                        <Text style={styles.transactionRowDetail}>Deep-link target: {notification.deepLink}</Text>
                       </View>
                       <View style={styles.transactionRowActions}>
                         <Pressable
@@ -889,98 +1135,8 @@ export default function DashboardScreen() {
                 </Pressable>
               </View>
 
-              <View style={styles.transactionList}>
-                {transactions.length === 0 ? (
-                  <Text style={styles.transactionEmpty}>No transactions yet. Add a buy entry to begin tracking lots.</Text>
-                ) : (
-                  transactions.map((transaction, index) => (
-                    <AnimatedListItem key={transaction.id} index={index} triggerKey={transactionListMotionTrigger} isReducedMotionEnabled={isReducedMotionEnabled}>
-                      <View style={styles.transactionRow}>
-                      {(() => {
-                        const syncPresentation = getSyncStatusPresentation(transaction.syncStatus);
+              <Text style={styles.transactionEmpty}>Buy history is now kept in the Audit tab so the dashboard stays focused.</Text>
 
-                        return (
-                          <>
-                      <View style={styles.transactionRowMeta}>
-                        <View style={styles.transactionRowHeader}>
-                          <Text style={styles.transactionRowTitle}>{transaction.symbol} • {transaction.tradeDate}</Text>
-                          {syncPresentation ? (
-                            <View style={[styles.transactionSyncBadge, getTransactionSyncBadgeStyle(syncPresentation.tone)]}>
-                              <Text style={[styles.transactionSyncBadgeText, getTransactionSyncBadgeTextStyle(syncPresentation.tone)]}>{syncPresentation.label}</Text>
-                            </View>
-                          ) : null}
-                        </View>
-                        <Text style={styles.transactionRowDetail}>
-                          Qty {transaction.quantity.toFixed(4)} • Invested ${transaction.investedAmount.toFixed(2)} • Fees ${transaction.acquisitionFees.toFixed(2)}
-                        </Text>
-                      </View>
-
-                      <View style={styles.transactionRowActions}>
-                        <Pressable
-                          onPress={() => startEditingTransaction(transaction.id)}
-                          style={({ pressed }) => [styles.inlineAction, pressed && !isReducedMotionEnabled ? styles.inlineActionPressed : undefined]}
-                          accessibilityRole="button"
-                          accessibilityLabel={`Edit transaction ${transaction.symbol} ${transaction.tradeDate}`}
-                          disabled={isLocalActionPending}
-                        >
-                          <Text style={styles.inlineActionText}>Edit</Text>
-                        </Pressable>
-
-                        <Pressable
-                          onPress={() => {
-                            void handleDeleteTransaction(transaction.id);
-                          }}
-                          style={({ pressed }) => [styles.inlineDangerAction, pressed && !isReducedMotionEnabled ? styles.inlineActionPressed : undefined]}
-                          accessibilityRole="button"
-                          accessibilityLabel={`Delete transaction ${transaction.symbol} ${transaction.tradeDate}`}
-                          disabled={isLocalActionPending}
-                        >
-                          <Text style={styles.inlineDangerActionText}>Delete</Text>
-                        </Pressable>
-                      </View>
-                          </>
-                        );
-                      })()}
-                      </View>
-                    </AnimatedListItem>
-                  ))
-                )}
-              </View>
-
-              {auditRecords.length > 0 ? (
-                <View style={styles.auditSection}>
-                  <Text style={styles.auditTitle}>Audit timeline</Text>
-                  <Text style={styles.auditIntro}>Valuation-relevant changes are listed newest first. Sell events include pre and post position snapshots.</Text>
-                  {auditRecords.slice(0, 5).map((record, index) => (
-                    <AnimatedListItem key={record.id} index={index} triggerKey={auditListMotionTrigger} isReducedMotionEnabled={isReducedMotionEnabled}>
-                      <View style={styles.auditRow}>
-                      <View style={styles.auditHeaderRow}>
-                        <View style={styles.auditOperationBadge}>
-                          <Text style={styles.auditOperationBadgeText}>{record.operation.toUpperCase()}</Text>
-                        </View>
-                        <Text style={styles.auditTimestamp}>{formatAuditTime(record.timestamp)}</Text>
-                      </View>
-
-                      <Text style={styles.auditRowTitle}>{record.summary}</Text>
-                      <Text style={styles.auditRowDetail}>{formatAuditDeltaSummary(record)}</Text>
-
-                      {record.operation === "sell" ? (
-                        <View style={styles.auditSnapshotStack}>
-                          <View style={styles.auditSnapshotBlock}>
-                            <Text style={styles.auditSnapshotLabel}>Pre-sell snapshot</Text>
-                            <Text style={styles.auditSnapshotValue}>{formatPositionSnapshot(record.beforePosition)}</Text>
-                          </View>
-                          <View style={styles.auditSnapshotBlock}>
-                            <Text style={styles.auditSnapshotLabel}>Post-sell snapshot</Text>
-                            <Text style={styles.auditSnapshotValue}>{formatPositionSnapshot(record.afterPosition)}</Text>
-                          </View>
-                        </View>
-                      ) : null}
-                      </View>
-                    </AnimatedListItem>
-                  ))}
-                </View>
-              ) : null}
 
               {isTransactionFormVisible ? (
                 <View style={styles.formGrid}>
@@ -992,7 +1148,12 @@ export default function DashboardScreen() {
                       return (
                         <Pressable
                           key={symbol}
-                          onPress={() => setBuySymbol(symbol)}
+                          onPress={() => {
+                            setBuySymbol(symbol);
+                            if (!editingTransactionId) {
+                              setBuyQuantityUnit(getDefaultQuantityUnit(symbol));
+                            }
+                          }}
                           style={({ pressed }) => [
                             styles.symbolPill,
                             selected ? styles.symbolPillSelected : undefined,
@@ -1009,37 +1170,93 @@ export default function DashboardScreen() {
                     })}
                   </View>
 
-                  <FormField
-                    label="Quantity"
-                    value={buyQuantity}
-                    onChangeText={setBuyQuantity}
-                    placeholder="0.0000"
-                    keyboardType="decimal-pad"
-                  />
+                  {isBuyCashSelected ? (
+                    <>
+                      <FormField
+                        label="Deposit amount (₫)"
+                        value={buyInvestedAmount}
+                        onChangeText={(value) => {
+                          const formatted = formatCurrencyInput(value);
+                          setBuyInvestedAmount(formatted);
+                          setBuyQuantity(formatted);
+                        }}
+                        placeholder="0"
+                        keyboardType="decimal-pad"
+                      />
 
-                  <FormField
-                    label="Invested amount (USD)"
-                    value={buyInvestedAmount}
-                    onChangeText={setBuyInvestedAmount}
-                    placeholder="0.00"
-                    keyboardType="decimal-pad"
-                  />
+                      <FormField
+                        label="Annual interest (%/year)"
+                        value={buyCashInterestRate}
+                        onChangeText={setBuyCashInterestRate}
+                        placeholder="6.0"
+                        keyboardType="decimal-pad"
+                      />
 
-                  <FormField
-                    label="Trade date (YYYY-MM-DD)"
-                    value={buyTradeDate}
-                    onChangeText={setBuyTradeDate}
-                    placeholder="YYYY-MM-DD"
-                    keyboardType="numbers-and-punctuation"
-                  />
+                      <FormField
+                        label="Term (months)"
+                        value={buyCashTermMonths}
+                        onChangeText={setBuyCashTermMonths}
+                        placeholder="6"
+                        keyboardType="decimal-pad"
+                      />
 
-                  <FormField
-                    label="Acquisition fees (USD)"
-                    value={buyAcquisitionFees}
-                    onChangeText={setBuyAcquisitionFees}
-                    placeholder="0.00"
-                    keyboardType="decimal-pad"
-                  />
+                      <DateField
+                        label="Deposit date"
+                        value={buyTradeDate}
+                        onChangeText={setBuyTradeDate}
+                      />
+
+                      <Text style={styles.transactionEmpty}>
+                        Bank cash tracks estimated interest over the chosen term. Early withdrawal uses {EARLY_WITHDRAWAL_ANNUAL_RATE_PERCENT}%/year only on the withdrawn amount.
+                      </Text>
+
+                      {cashBuyEstimate ? (
+                        <Text style={styles.formFeedback} accessibilityRole="text" accessibilityLiveRegion="polite">
+                          Estimated maturity value: {formatCurrencyNumber(cashBuyEstimate.maturityValue)} ₫ • Estimated profit: {formatCurrencyNumber(cashBuyEstimate.estimatedProfit)} ₫
+                        </Text>
+                      ) : null}
+                    </>
+                  ) : (
+                    <>
+                      <QuantityUnitSelector
+                        label="Quantity unit"
+                        symbol={buySymbol || "DCDS"}
+                        selectedUnit={buyQuantityUnit}
+                        onSelect={setBuyQuantityUnit}
+                        disabled={isLocalActionPending}
+                      />
+
+                      <FormField
+                        label={`Quantity (${getQuantityUnitLabel(buySymbol || "DCDS", buyQuantityUnit)})`}
+                        value={buyQuantity}
+                        onChangeText={setBuyQuantity}
+                        placeholder="0.0000"
+                        keyboardType="decimal-pad"
+                      />
+
+                      <FormField
+                        label="Invested amount (₫)"
+                        value={buyInvestedAmount}
+                        onChangeText={(value) => setBuyInvestedAmount(formatCurrencyInput(value))}
+                        placeholder="0"
+                        keyboardType="decimal-pad"
+                      />
+
+                      <DateField
+                        label="Trade date"
+                        value={buyTradeDate}
+                        onChangeText={setBuyTradeDate}
+                      />
+
+                      <FormField
+                        label="Acquisition fees (₫)"
+                        value={buyAcquisitionFees}
+                        onChangeText={(value) => setBuyAcquisitionFees(formatCurrencyInput(value))}
+                        placeholder="0"
+                        keyboardType="decimal-pad"
+                      />
+                    </>
+                  )}
 
                   <Pressable
                     onPress={() => {
@@ -1052,7 +1269,7 @@ export default function DashboardScreen() {
                     disabled={isLocalActionPending}
                   >
                     {isLocalActionPending ? <ActivityIndicator color={colors.primaryActionText} size="small" /> : null}
-                    <Text style={styles.primaryActionText}>{isLocalActionPending ? "Saving transaction..." : editingTransactionId ? "Save changes" : "Save buy transaction"}</Text>
+                    <Text style={styles.primaryActionText}>{isLocalActionPending ? "Saving transaction..." : editingTransactionId ? "Save changes" : isBuyCashSelected ? "Save cash deposit" : "Save buy transaction"}</Text>
                   </Pressable>
 
                   {editingTransactionId ? (
@@ -1160,39 +1377,7 @@ export default function DashboardScreen() {
                 </Pressable>
               </View>
 
-              <View style={styles.transactionList}>
-                {sellTransactions.length === 0 ? (
-                  <Text style={styles.transactionEmpty}>No sell transactions yet. Use this form to capture proceeds and realized gains.</Text>
-                ) : (
-                  sellTransactions.map((transaction, index) => (
-                    <AnimatedListItem key={transaction.id} index={index} triggerKey={sellTransactionListMotionTrigger} isReducedMotionEnabled={isReducedMotionEnabled}>
-                      <View style={styles.transactionRow}>
-                      {(() => {
-                        const syncPresentation = getSyncStatusPresentation(transaction.syncStatus);
-
-                        return (
-                          <>
-                      <View style={styles.transactionRowMeta}>
-                        <View style={styles.transactionRowHeader}>
-                          <Text style={styles.transactionRowTitle}>{transaction.symbol} • {transaction.tradeDate}</Text>
-                          {syncPresentation ? (
-                            <View style={[styles.transactionSyncBadge, getTransactionSyncBadgeStyle(syncPresentation.tone)]}>
-                              <Text style={[styles.transactionSyncBadgeText, getTransactionSyncBadgeTextStyle(syncPresentation.tone)]}>{syncPresentation.label}</Text>
-                            </View>
-                          ) : null}
-                        </View>
-                        <Text style={styles.transactionRowDetail}>
-                          Qty {transaction.quantity.toFixed(4)} • Proceeds ${transaction.proceeds.toFixed(2)} • Realized {formatTrendLabel(transaction.realizedGainLoss)} {formatCurrencySigned(transaction.realizedGainLoss)}
-                        </Text>
-                      </View>
-                          </>
-                        );
-                      })()}
-                      </View>
-                    </AnimatedListItem>
-                  ))
-                )}
-              </View>
+              <Text style={styles.transactionEmpty}>Sell history is also available in the Audit tab.</Text>
 
               {isSellFormVisible ? (
                 <View style={styles.formGrid}>
@@ -1204,7 +1389,10 @@ export default function DashboardScreen() {
                       return (
                         <Pressable
                           key={symbol}
-                          onPress={() => setSellSymbol(symbol)}
+                          onPress={() => {
+                            setSellSymbol(symbol);
+                            setSellQuantityUnit(getDefaultQuantityUnit(symbol));
+                          }}
                           style={({ pressed }) => [
                             styles.symbolPill,
                             selected ? styles.symbolPillSelected : undefined,
@@ -1220,29 +1408,73 @@ export default function DashboardScreen() {
                     })}
                   </View>
 
-                  <FormField
-                    label="Quantity"
-                    value={sellQuantity}
-                    onChangeText={setSellQuantity}
-                    placeholder="0.0000"
-                    keyboardType="decimal-pad"
-                  />
+                  {isSellCashSelected ? (
+                    <>
+                      <FormField
+                        label="Withdraw amount (₫)"
+                        value={sellQuantity}
+                        onChangeText={(value) => setSellQuantity(formatCurrencyInput(value))}
+                        placeholder="0"
+                        keyboardType="decimal-pad"
+                      />
 
-                  <FormField
-                    label="Proceeds (USD)"
-                    value={sellProceeds}
-                    onChangeText={setSellProceeds}
-                    placeholder="0.00"
-                    keyboardType="decimal-pad"
-                  />
+                      <DateField
+                        label="Withdrawal date"
+                        value={sellTradeDate}
+                        onChangeText={setSellTradeDate}
+                      />
 
-                  <FormField
-                    label="Trade date (YYYY-MM-DD)"
-                    value={sellTradeDate}
-                    onChangeText={setSellTradeDate}
-                    placeholder="YYYY-MM-DD"
-                    keyboardType="numbers-and-punctuation"
-                  />
+                      <View style={styles.guardrailCard}>
+                        <Text style={styles.guardrailTitle}>Estimated bank payout</Text>
+                        {cashSellPreview ? (
+                          <>
+                            <Text style={styles.guardrailBody}>
+                              Estimated payout: {formatCurrencyNumber(cashSellPreview.payout)} ₫ • Estimated interest: {formatCurrencyNumber(cashSellPreview.interestEarned)} ₫
+                            </Text>
+                            <Text style={styles.guardrailBody}>
+                              {cashSellPreview.earlyWithdrawalPrincipal > 0
+                                ? `Early-withdraw rule applied to ${formatCurrencyNumber(cashSellPreview.earlyWithdrawalPrincipal)} ₫ at ${EARLY_WITHDRAWAL_ANNUAL_RATE_PERCENT}%/year.`
+                                : "Normal deposit rate applies to this withdrawal amount."}
+                            </Text>
+                          </>
+                        ) : (
+                          <Text style={styles.guardrailBody}>Enter a withdrawal amount to preview the payout and estimated interest.</Text>
+                        )}
+                      </View>
+                    </>
+                  ) : (
+                    <>
+                      <QuantityUnitSelector
+                        label="Quantity unit"
+                        symbol={sellSymbol || "DCDS"}
+                        selectedUnit={sellQuantityUnit}
+                        onSelect={setSellQuantityUnit}
+                        disabled={isLocalActionPending}
+                      />
+
+                      <FormField
+                        label={`Quantity (${getQuantityUnitLabel(sellSymbol || "DCDS", sellQuantityUnit)})`}
+                        value={sellQuantity}
+                        onChangeText={setSellQuantity}
+                        placeholder="0.0000"
+                        keyboardType="decimal-pad"
+                      />
+
+                      <FormField
+                        label="Proceeds (₫)"
+                        value={sellProceeds}
+                        onChangeText={(value) => setSellProceeds(formatCurrencyInput(value))}
+                        placeholder="0"
+                        keyboardType="decimal-pad"
+                      />
+
+                      <DateField
+                        label="Trade date"
+                        value={sellTradeDate}
+                        onChangeText={setSellTradeDate}
+                      />
+                    </>
+                  )}
 
                   <Pressable
                     onPress={() => {
@@ -1255,7 +1487,7 @@ export default function DashboardScreen() {
                     disabled={isLocalActionPending}
                   >
                     {isLocalActionPending ? <ActivityIndicator color={colors.primaryActionText} size="small" /> : null}
-                    <Text style={styles.primaryActionText}>{isLocalActionPending ? "Saving transaction..." : "Save sell transaction"}</Text>
+                    <Text style={styles.primaryActionText}>{isLocalActionPending ? "Saving transaction..." : isSellCashSelected ? "Save cash withdrawal" : "Save sell transaction"}</Text>
                   </Pressable>
 
                   <Pressable
@@ -1300,7 +1532,7 @@ function formatCurrencySigned(value: number) {
   const absolute = Math.abs(value);
   const sign = value >= 0 ? "+" : "-";
 
-  return `${sign}$${absolute.toLocaleString(undefined, { minimumFractionDigits: 2 })}`;
+  return `${sign}${formatCurrencyNumber(absolute)} ₫`;
 }
 
 function formatPercentSigned(value: number) {
@@ -1450,8 +1682,8 @@ function CountUpMoneyText({
 
   return (
     <MoneyText tone={tone} variant={variant} style={style}>
-      {formatVndValue(displayValue)}
-      <Text style={styles.heroValueCurrency}> VND</Text>
+      {formatCurrencyNumber(displayValue, { minimumFractionDigits: 0, maximumFractionDigits: 0 })}
+      <Text style={styles.heroValueCurrency}> ₫</Text>
     </MoneyText>
   );
 }
@@ -1512,7 +1744,7 @@ function FormField({
   value: string;
   onChangeText: (value: string) => void;
   placeholder: string;
-  keyboardType: "decimal-pad" | "numbers-and-punctuation";
+  keyboardType: "decimal-pad" | "numbers-and-punctuation" | "default";
 }) {
   return (
     <View style={styles.formField}>
@@ -1526,6 +1758,33 @@ function FormField({
         autoCorrect={false}
         autoCapitalize="none"
         style={styles.formInput}
+      />
+    </View>
+  );
+}
+
+function DateField({
+  label,
+  value,
+  onChangeText
+}: {
+  label: string;
+  value: string;
+  onChangeText: (value: string) => void;
+}) {
+  return (
+    <View style={styles.formField}>
+      <FieldLabel label={label} />
+      <TextInput
+        value={value}
+        onChangeText={onChangeText}
+        placeholder="YYYY-MM-DD"
+        placeholderTextColor={colors.textSubtle}
+        keyboardType={Platform.OS === "web" ? "default" : "numbers-and-punctuation"}
+        autoCorrect={false}
+        autoCapitalize="none"
+        style={styles.formInput}
+        {...(Platform.OS === "web" ? ({ type: "date" } as any) : {})}
       />
     </View>
   );
@@ -1551,6 +1810,22 @@ function getTodayDateIso() {
   return new Date().toISOString().slice(0, 10);
 }
 
+function getAssetBreakdownKey(symbol: string) {
+  if (symbol === "CASH") {
+    return "cash" as const;
+  }
+
+  if (symbol === "VN100") {
+    return "etfs" as const;
+  }
+
+  if (symbol === "GOLD") {
+    return "gold" as const;
+  }
+
+  return "funds" as const;
+}
+
 function formatAuditTime(value: string) {
   const date = new Date(value);
 
@@ -1564,7 +1839,7 @@ function formatAuditTime(value: string) {
 function formatAuditDeltaSummary(record: { deltas: { portfolioValue: number; shares: number; costBasis: number; marketValue: number; proceeds: number; realizedGainLoss: number } }) {
   const segments = [
     `Portfolio ${formatCurrencySigned(record.deltas.portfolioValue)}`,
-    `Shares ${formatSignedQuantity(record.deltas.shares)}`,
+    `Units ${formatSignedQuantity(record.deltas.shares)}`,
     `Cost basis ${formatCurrencySigned(record.deltas.costBasis)}`,
     `Market value ${formatCurrencySigned(record.deltas.marketValue)}`
   ];
@@ -1585,7 +1860,7 @@ function formatPositionSnapshot(snapshot: { shares: number; costBasis: number; p
     return "No position snapshot available.";
   }
 
-  return `Shares ${snapshot.shares.toFixed(4)} • Basis ${formatCurrencyValue(snapshot.costBasis)} • Price ${formatCurrencyValue(snapshot.price)} • Value ${formatCurrencyValue(snapshot.marketValue)} • Allocation ${snapshot.allocation.toFixed(2)}%`;
+  return `Units ${snapshot.shares.toFixed(4)} • Basis ${formatCurrencyValue(snapshot.costBasis)} • Price ${formatCurrencyValue(snapshot.price)} • Value ${formatCurrencyValue(snapshot.marketValue)} • Allocation ${snapshot.allocation.toFixed(2)}%`;
 }
 
 function formatSignedQuantity(value: number) {
@@ -1595,12 +1870,84 @@ function formatSignedQuantity(value: number) {
   return `${sign}${absolute.toFixed(4)}`;
 }
 
-function formatCurrencyValue(value: number) {
-  return `$${value.toLocaleString(undefined, { minimumFractionDigits: 2 })}`;
+function formatCurrencyValue(value: number, options?: { minimumFractionDigits?: number; maximumFractionDigits?: number }) {
+  return `${formatCurrencyNumber(value, options)} ₫`;
 }
 
-function formatVndValue(value: number) {
-  return Math.round(value).toLocaleString("vi-VN");
+function formatCurrencyNumber(value: number, options?: { minimumFractionDigits?: number; maximumFractionDigits?: number }) {
+  return value.toLocaleString("vi-VN", {
+    minimumFractionDigits: options?.minimumFractionDigits ?? 0,
+    maximumFractionDigits: options?.maximumFractionDigits ?? 0
+  });
+}
+
+function estimateCashDepositProjection({
+  principal,
+  annualInterestRate,
+  termMonths
+}: {
+  principal: number;
+  annualInterestRate: number;
+  termMonths: number;
+}) {
+  const estimatedProfit = principal * (annualInterestRate / 100) * (termMonths / 12);
+
+  return {
+    estimatedProfit,
+    maturityValue: principal + estimatedProfit
+  };
+}
+
+function parseCurrencyInput(value: string) {
+  const sanitized = value.replace(/[^\d.]/g, "");
+
+  if (!sanitized) {
+    return 0;
+  }
+
+  const [wholePart = "0", fractionalPart] = sanitized.split(".");
+  const normalized = fractionalPart !== undefined
+    ? `${wholePart}.${fractionalPart.slice(0, 2)}`
+    : wholePart;
+  const parsed = Number(normalized);
+
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function formatCurrencyInput(value: string | number) {
+  const normalizedValue = typeof value === "number"
+    ? value.toFixed(2).replace(/\.00$/, "")
+    : value;
+  const sanitized = normalizedValue.replace(/[^\d.]/g, "");
+
+  if (!sanitized) {
+    return "";
+  }
+
+  const [wholePartRaw = "0", fractionalPart] = sanitized.split(".");
+  const wholePart = wholePartRaw.replace(/^0+(?=\d)/, "") || "0";
+  const formattedWholePart = wholePart.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+
+  return fractionalPart !== undefined
+    ? `${formattedWholePart}.${fractionalPart.slice(0, 2)}`
+    : formattedWholePart;
+}
+
+function formatDisplayDate(value: string) {
+  const [year, month, day] = value.split("-");
+
+  if (!year || !month || !day) {
+    return value;
+  }
+
+  return `${day}/${month}/${year}`;
+}
+
+function getDaysUntilDate(value: string) {
+  const target = new Date(`${value}T00:00:00.000Z`).getTime();
+  const today = new Date(`${getTodayDateIso()}T00:00:00.000Z`).getTime();
+
+  return Math.floor((target - today) / (24 * 60 * 60 * 1000));
 }
 
 function isRefreshBlockedMessage(message: string) {
@@ -1664,7 +2011,7 @@ function getChartRevealStyle(progress: Animated.Value) {
 }
 
 type AllocationSegment = {
-  key: "equities" | "etfs" | "cash";
+  key: "funds" | "gold" | "etfs" | "cash";
   label: string;
   allocation: number;
   startAngle: number;
@@ -1674,16 +2021,17 @@ type AllocationSegment = {
 };
 
 function createAllocationSegments(
-  summaries: Array<{ key: "all" | "equities" | "etfs" | "cash"; label: string; allocation: number }>,
-  selectedKey: "all" | "equities" | "etfs" | "cash"
+  summaries: Array<{ key: "all" | "funds" | "gold" | "etfs" | "cash"; label: string; allocation: number }>,
+  selectedKey: "all" | "funds" | "gold" | "etfs" | "cash"
 ): AllocationSegment[] {
-  const colorByKey: Record<"equities" | "etfs" | "cash", string> = {
-    equities: "#67D4FF",
+  const colorByKey: Record<"funds" | "gold" | "etfs" | "cash", string> = {
+    funds: "#67D4FF",
+    gold: "#F2D46B",
     etfs: "#C8FF2E",
     cash: "#F99A4A"
   };
 
-  const baseSummaries = summaries.filter((summary): summary is { key: "equities" | "etfs" | "cash"; label: string; allocation: number } => summary.key !== "all");
+  const baseSummaries = summaries.filter((summary): summary is { key: "funds" | "gold" | "etfs" | "cash"; label: string; allocation: number } => summary.key !== "all");
   let runningAngle = -90;
 
   return baseSummaries.map((summary) => {
@@ -1778,7 +2126,7 @@ const styles = StyleSheet.create({
     marginTop: spacing.md,
     flexDirection: "row",
     alignItems: "center",
-    gap: spacing.lg,
+    gap: spacing.xl,
     flexWrap: "wrap"
   },
   heroPerformanceValue: {
@@ -1787,7 +2135,8 @@ const styles = StyleSheet.create({
   heroPerformanceBadge: {
     minHeight: touchTargets.minimum,
     borderRadius: radius.pill,
-    paddingHorizontal: spacing.sm,
+    paddingHorizontal: spacing.md,
+    marginLeft: spacing.xs,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
@@ -1851,6 +2200,10 @@ const styles = StyleSheet.create({
     color: colors.text,
     ...typography.valueMedium
   },
+  investedAmountCurrency: {
+    color: colors.textMuted,
+    ...typography.valueSmall
+  },
   transitionStatus: {
     marginTop: spacing.sm,
     color: colors.text,
@@ -1900,19 +2253,82 @@ const styles = StyleSheet.create({
   },
   refreshDialogOverlay: {
     flex: 1,
-    backgroundColor: "rgba(7, 10, 18, 0.64)",
+    backgroundColor: "rgba(7, 10, 18, 0.72)",
     justifyContent: "center",
+    alignItems: "center",
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.xl
+  },
+  guardrailCard: {
+    marginTop: spacing.sm,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.lossText,
+    backgroundColor: colors.surfaceElevated,
+    padding: spacing.md,
+    gap: spacing.sm
+  },
+  guardrailModalCard: {
+    width: "100%",
+    maxWidth: 520,
+    borderRadius: radius.xl,
+    borderWidth: 1,
+    borderColor: colors.primaryAction,
+    backgroundColor: "rgba(12, 20, 39, 0.98)",
+    padding: spacing.lg,
+    gap: spacing.md,
+    alignSelf: "center"
+  },
+  guardrailTitle: {
+    color: colors.text,
+    ...typography.section
+  },
+  guardrailBody: {
+    color: colors.textMuted,
+    ...typography.body
+  },
+  guardrailActions: {
+    flexDirection: "row",
+    gap: spacing.sm,
+    flexWrap: "wrap",
+    marginTop: spacing.xs
+  },
+  guardrailConfirmAction: {
+    minHeight: touchTargets.minimum,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primaryAction,
+    paddingHorizontal: spacing.lg,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  guardrailCancelAction: {
+    minHeight: touchTargets.minimum,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.divider,
+    backgroundColor: colors.surfaceMuted,
+    paddingHorizontal: spacing.lg,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  guardrailConfirmText: {
+    color: colors.primaryActionText,
+    ...typography.label
+  },
+  guardrailCancelText: {
+    color: colors.text,
+    ...typography.label
   },
   assetTabsCard: {
     padding: spacing.md
   },
+  assetTabsScroll: {
+    marginBottom: spacing.md
+  },
   assetTabsRow: {
     flexDirection: "row",
-    flexWrap: "wrap",
     gap: spacing.sm,
-    marginBottom: spacing.md
+    paddingRight: spacing.xs
   },
   assetTab: {
     minHeight: touchTargets.comfortable,
@@ -1938,6 +2354,22 @@ const styles = StyleSheet.create({
   assetTabTextSelected: {
     color: colors.primaryActionText
   },
+  cashMaturityNoticeCard: {
+    padding: spacing.md,
+    borderRadius: radius.lg,
+    backgroundColor: colors.surfaceElevated,
+    borderWidth: 1,
+    borderColor: colors.primaryAction
+  },
+  cashMaturityNoticeTitle: {
+    color: colors.text,
+    marginBottom: spacing.xs,
+    ...typography.label
+  },
+  cashMaturityNoticeBody: {
+    color: colors.textMuted,
+    ...typography.body
+  },
   assetSelectedBlock: {
     borderRadius: radius.lg,
     backgroundColor: colors.surfaceElevated,
@@ -1954,14 +2386,13 @@ const styles = StyleSheet.create({
     ...typography.body
   },
   assetSelectedMetrics: {
-    flexDirection: "row",
     gap: spacing.md
   },
   assetMetric: {
-    flex: 1,
     borderRadius: radius.md,
     backgroundColor: colors.surfaceMuted,
-    padding: spacing.md
+    padding: spacing.md,
+    gap: spacing.xs
   },
   assetMetricLabel: {
     color: colors.textMuted,
@@ -1970,7 +2401,65 @@ const styles = StyleSheet.create({
   },
   assetMetricValue: {
     color: colors.text,
+    flexShrink: 1,
     ...typography.valueMedium
+  },
+  assetMetricCurrency: {
+    color: colors.textMuted,
+    ...typography.valueSmall
+  },
+  assetMetricTrendRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm
+  },
+  assetMetricTrendUp: {
+    color: colors.gainText,
+    ...typography.valueMedium
+  },
+  assetMetricTrendDown: {
+    color: colors.lossText,
+    ...typography.valueMedium
+  },
+  cashScheduleList: {
+    gap: spacing.xs
+  },
+  cashScheduleItem: {
+    color: colors.text,
+    ...typography.body
+  },
+  cashActionRow: {
+    flexDirection: "row",
+    gap: spacing.sm,
+    flexWrap: "wrap",
+    marginTop: spacing.sm
+  },
+  cashDecisionButton: {
+    minHeight: touchTargets.minimum,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.divider,
+    backgroundColor: colors.surfaceMuted,
+    paddingHorizontal: spacing.lg,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  cashDecisionButtonSelected: {
+    borderColor: colors.gainText,
+    backgroundColor: colors.gainSurface
+  },
+  cashDecisionButtonText: {
+    color: colors.text,
+    ...typography.label
+  },
+  cashDecisionButtonTextSelected: {
+    color: colors.gainText,
+    ...typography.label
+  },
+  cashDecisionHint: {
+    color: colors.textMuted,
+    marginTop: spacing.sm,
+    ...typography.body
   },
   summaryRow: {
     flexDirection: "row",

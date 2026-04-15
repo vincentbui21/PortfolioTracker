@@ -3,60 +3,92 @@ import { GlassCard } from "@/src/components/glass-card";
 import { HoldingsSkeleton } from "@/src/components/loading-states";
 import { MoneyText } from "@/src/components/money-text";
 import { TrustStrip } from "@/src/components/trust-strip";
+import { formatQuantityForDisplay } from "@/src/data/asset-units";
+import { MaterialIcons } from "@expo/vector-icons";
 import { usePortfolioStore } from "@/src/state/use-portfolio-store";
 import { colors, radius, spacing, touchTargets, typography } from "@/src/theme/design-tokens";
-import { useMemo, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
+import Svg, { Polyline } from "react-native-svg";
 
 import { breakpoints } from "@/src/theme/design-tokens";
 
-type ChartInterval = "1W" | "1M" | "3M" | "1Y";
+type ChartInterval = "YTD" | "1Y" | "3Y" | "5Y" | "10Y";
 
 type HistoryPoint = {
   value: number;
-  allocation: number;
 };
 
-const SUPPORTED_INTERVALS: ChartInterval[] = ["1W", "1M", "3M", "1Y"];
+const SUPPORTED_INTERVALS: ChartInterval[] = ["YTD", "1Y", "3Y", "5Y", "10Y"];
 
 const INTERVAL_META: Record<ChartInterval, { label: string; points: number; trendScale: number; waveScale: number }> = {
-  "1W": {
-    label: "1W",
-    points: 7,
-    trendScale: 0.03,
-    waveScale: 0.006
-  },
-  "1M": {
-    label: "1M",
-    points: 12,
-    trendScale: 0.06,
-    waveScale: 0.012
-  },
-  "3M": {
-    label: "3M",
-    points: 14,
-    trendScale: 0.11,
-    waveScale: 0.02
+  YTD: {
+    label: "YTD",
+    points: 10,
+    trendScale: 0.04,
+    waveScale: 0.008
   },
   "1Y": {
     label: "1Y",
-    points: 16,
-    trendScale: 0.18,
+    points: 12,
+    trendScale: 0.06,
+    waveScale: 0.01
+  },
+  "3Y": {
+    label: "3Y",
+    points: 13,
+    trendScale: 0.09,
+    waveScale: 0.015
+  },
+  "5Y": {
+    label: "5Y",
+    points: 14,
+    trendScale: 0.12,
+    waveScale: 0.02
+  },
+  "10Y": {
+    label: "10Y",
+    points: 18,
+    trendScale: 0.2,
     waveScale: 0.03
   }
 };
 
 export default function HoldingsScreen() {
   const holdings = usePortfolioStore((state) => state.holdings);
-  const unrealizedGainLossBySymbol = usePortfolioStore((state) => state.unrealizedGainLossBySymbol);
-  const realizedGainLossBySymbol = usePortfolioStore((state) => state.realizedGainLossBySymbol);
-  const combinedGainLossBySymbol = usePortfolioStore((state) => state.combinedGainLossBySymbol);
   const isLoading = usePortfolioStore((state) => state.isLoading);
-  const [selectedInterval, setSelectedInterval] = useState<ChartInterval>("1M");
+  const isRefreshing = usePortfolioStore((state) => state.isRefreshing);
+  const isOffline = usePortfolioStore((state) => state.isOffline);
+  const refreshPortfolio = usePortfolioStore((state) => state.refreshPortfolio);
+  const pricingStatusMessage = usePortfolioStore((state) => state.pricingStatusMessage);
+  const refreshError = usePortfolioStore((state) => state.refreshError);
+  const lastUpdatedAt = usePortfolioStore((state) => state.lastUpdatedAt);
+  const [selectedInterval, setSelectedInterval] = useState<ChartInterval>("YTD");
   const { width } = useWindowDimensions();
   const isTablet = width >= breakpoints.tablet;
   const isExpanded = width >= breakpoints.expanded;
+  const hasAttemptedAutoRefresh = useRef(false);
   const historicalSeriesBySymbol = useMemo(() => buildHistoricalSeriesBySymbol(holdings, selectedInterval), [holdings, selectedInterval]);
+  const refreshStatusText = refreshError
+    ? refreshError
+    : pricingStatusMessage
+      ? pricingStatusMessage
+      : lastUpdatedAt
+        ? `Last checked: ${new Date(lastUpdatedAt).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })}`
+        : "Tap refresh to load the latest prices and NAV.";
+
+  useEffect(() => {
+    if (Platform.OS === "web" || isLoading || isRefreshing || isOffline || hasAttemptedAutoRefresh.current) {
+      return;
+    }
+
+    const needsPriceRefresh = holdings.some((holding) => holding.symbol !== "CASH" && (!Number.isFinite(holding.price) || holding.price <= 0));
+
+    if (needsPriceRefresh) {
+      hasAttemptedAutoRefresh.current = true;
+      void refreshPortfolio();
+    }
+  }, [holdings, isLoading, isOffline, isRefreshing, refreshPortfolio]);
 
   if (isLoading) {
     return (
@@ -71,11 +103,38 @@ export default function HoldingsScreen() {
       eyebrow="Holdings"
       title="Positions"
       subtitle="A starter view for tracking allocations, cost basis, and live valuation."
+      showHeader={false}
     >
       <ScrollView contentContainerStyle={[styles.content, isExpanded && styles.contentExpanded]} showsVerticalScrollIndicator={false}>
         <TrustStrip />
+        <View style={styles.pageHeader}>
+          <Text style={styles.pageEyebrow}>Holdings</Text>
+          <Text style={styles.pageTitle}>Positions</Text>
+          <Text style={styles.pageSubtitle}>A starter view for tracking allocations, cost basis, and live valuation.</Text>
+        </View>
         <GlassCard style={styles.intervalCard} accessible accessibilityRole="tablist" accessibilityLabel="Chart interval selector" accessibilityHint="Choose a historical window for asset value and allocation drift.">
-          <Text style={styles.intervalTitle}>Historical interval</Text>
+          <View style={styles.intervalHeaderRow}>
+            <Text style={styles.intervalTitle}>Historical interval</Text>
+            <Pressable
+              onPress={() => {
+                void refreshPortfolio();
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Refresh prices now"
+              style={({ pressed }) => [
+                styles.refreshButton,
+                isRefreshing ? styles.refreshButtonDisabled : undefined,
+                pressed ? styles.intervalTabPressed : undefined
+              ]}
+              disabled={isRefreshing}
+            >
+              {isRefreshing ? (
+                <ActivityIndicator size="small" color={colors.primaryActionText} />
+              ) : (
+                <MaterialIcons name="refresh" size={18} color={colors.primaryActionText} />
+              )}
+            </Pressable>
+          </View>
           <View style={styles.intervalTabs}>
             {SUPPORTED_INTERVALS.map((interval) => {
               const selected = interval === selectedInterval;
@@ -94,23 +153,36 @@ export default function HoldingsScreen() {
               );
             })}
           </View>
+          <Text style={[styles.refreshStatus, refreshError ? styles.refreshStatusError : undefined]}>{refreshStatusText}</Text>
         </GlassCard>
 
         {holdings.map((holding) => {
           const marketValue = holding.shares * holding.price;
-          const unrealizedGainLoss = unrealizedGainLossBySymbol[holding.symbol] ?? marketValue - holding.costBasis;
-          const unrealizedTone = unrealizedGainLoss >= 0 ? "gain" : "loss";
-          const realizedGainLoss = realizedGainLossBySymbol[holding.symbol] ?? 0;
-          const realizedTone = realizedGainLoss >= 0 ? "gain" : "loss";
-          const combinedGainLoss = combinedGainLossBySymbol[holding.symbol] ?? unrealizedGainLoss + realizedGainLoss;
-          const combinedTone = combinedGainLoss >= 0 ? "gain" : "loss";
           const pricingStatusLabel = getPricingStatusLabel(holding.pricingStatus);
           const pricingBadgeTone = getPricingBadgeTone(holding.pricingStatus);
-          const showPricingNote = (holding.pricingStatus === "delayed" || holding.pricingStatus === "unavailable") && Boolean(holding.pricingNote);
+          const pricingNoteText = holding.symbol === "GOLD"
+            ? formatGoldPricingNote(holding.pricingNote, holding.price)
+            : holding.pricingNote;
+          const showPricingNote = Boolean(pricingNoteText)
+            && (holding.symbol === "GOLD" || holding.pricingStatus === "delayed" || holding.pricingStatus === "unavailable");
           const history = historicalSeriesBySymbol[holding.symbol] ?? [];
-          const allocationDrift = history.length > 1 ? history[history.length - 1].allocation - history[0].allocation : 0;
-          const valueDrift = history.length > 1 ? history[history.length - 1].value - history[0].value : 0;
-          const driftTone = allocationDrift >= 0 ? "gain" : "loss";
+          const latestPriceLabel = holding.symbol === "DCDS" ? "NAV" : holding.symbol === "GOLD" ? "DOJI bid" : "Price";
+          const latestPriceValue = holding.price > 0
+            ? formatCurrencyValue(
+                holding.price,
+                holding.symbol === "GOLD"
+                  ? { minimumFractionDigits: 0, maximumFractionDigits: 0 }
+                  : undefined
+              )
+            : "--";
+          const periodChangePercent = history.length > 1 && history[0].value > 0
+            ? ((history[history.length - 1].value - history[0].value) / history[0].value) * 100
+            : null;
+          const periodTone = periodChangePercent === null ? "default" : periodChangePercent >= 0 ? "gain" : "loss";
+          const quantityMetricLabel = holding.symbol === "CASH" ? "Balance" : "Quantity";
+          const quantityMetricValue = holding.symbol === "CASH"
+            ? formatCurrencyValue(holding.costBasis)
+            : formatQuantityForDisplay(holding.symbol, holding.shares);
 
           return (
             <GlassCard
@@ -118,15 +190,17 @@ export default function HoldingsScreen() {
               style={[styles.card, isTablet && styles.cardTablet]}
               accessible
               accessibilityRole="summary"
-              accessibilityLabel={`${holding.symbol} ${holding.name}. ${pricingStatusLabel} pricing.${showPricingNote ? ` ${holding.pricingNote}` : ""} Allocation ${holding.allocation.toFixed(1)} percent. Market value ${marketValue.toFixed(2)} dollars. Unrealized profit or loss ${unrealizedGainLoss >= 0 ? "gain" : "loss"} ${Math.abs(unrealizedGainLoss).toFixed(2)} dollars. Realized profit or loss ${realizedGainLoss >= 0 ? "gain" : "loss"} ${Math.abs(realizedGainLoss).toFixed(2)} dollars. Combined performance ${combinedGainLoss >= 0 ? "gain" : "loss"} ${Math.abs(combinedGainLoss).toFixed(2)} dollars.`}
-              accessibilityHint="Holding summary card with valuation, allocation, and position metrics."
+              accessibilityLabel={`${holding.symbol} ${holding.name}. ${pricingStatusLabel} ${holding.symbol === "DCDS" ? "daily NAV" : "pricing"}. Allocation ${holding.allocation.toFixed(1)} percent. ${latestPriceLabel} ${latestPriceValue}. Position value ${formatCurrencyValue(marketValue)}.${periodChangePercent === null ? " Historical change unavailable." : ` ${selectedInterval} change ${formatPercentSigned(periodChangePercent)}.`}`}
+              accessibilityHint="Holding summary card with pricing and simplified position metrics."
             >
               <View style={styles.cardHeader}>
                 <View>
                   <Text style={styles.symbol}>{holding.symbol}</Text>
                   <Text style={styles.name}>{holding.name}</Text>
                   <View style={[styles.pricingBadge, pricingBadgeTone.badge]}>
-                    <Text style={[styles.pricingBadgeText, pricingBadgeTone.text]}>{pricingStatusLabel} pricing</Text>
+                    <Text style={[styles.pricingBadgeText, pricingBadgeTone.text]}>
+                      {holding.symbol === "DCDS" ? `${pricingStatusLabel} daily NAV` : `${pricingStatusLabel} pricing`}
+                    </Text>
                   </View>
                 </View>
                 <MoneyText tone="primary" variant="small" style={styles.allocation}>
@@ -134,30 +208,29 @@ export default function HoldingsScreen() {
                 </MoneyText>
               </View>
 
-              {showPricingNote ? <Text style={styles.pricingNote}>{holding.pricingNote}</Text> : null}
+              {showPricingNote ? <Text style={styles.pricingNote}>{pricingNoteText}</Text> : null}
+              {holding.symbol === "DCDS" ? (
+                <Text style={styles.pricingNote}>Primary daily NAV source: FMarket public feed.</Text>
+              ) : null}
 
               <View style={styles.historySection}>
                 <View style={styles.historyHeader}>
-                  <Text style={styles.historyTitle}>{INTERVAL_META[selectedInterval].label} value history</Text>
-                  <MoneyText tone={driftTone} variant="small" style={styles.historyDrift}>
-                    {`${valueDrift >= 0 ? "+" : "-"}$${Math.abs(valueDrift).toLocaleString(undefined, { minimumFractionDigits: 2 })}`}
+                  <Text style={styles.historyTitle}>{INTERVAL_META[selectedInterval].label} {holding.symbol === "DCDS" ? "NAV" : "price"} trend</Text>
+                  <MoneyText tone={periodTone} variant="small" style={styles.historyDrift}>
+                    {periodChangePercent === null ? "--" : formatPercentSigned(periodChangePercent)}
                   </MoneyText>
                 </View>
 
-                <HistoricalValueChart points={history} />
+                <HistoricalValueChart points={history} interval={selectedInterval} />
 
-                <Text style={styles.driftLabel}>
-                  Allocation drift ({INTERVAL_META[selectedInterval].label}):
-                  <MoneyText tone={driftTone} variant="small" style={styles.driftValue}>{` ${allocationDrift >= 0 ? "+" : "-"}${Math.abs(allocationDrift).toFixed(2)}%`}</MoneyText>
-                </Text>
               </View>
 
-              <View style={[styles.metricsRow, isTablet && styles.metricsRowTablet]}>
-                <Metric label="Shares" value={holding.shares.toFixed(2)} />
-                <Metric label="Value" value={`$${marketValue.toLocaleString(undefined, { minimumFractionDigits: 2 })}`} tone="default" />
-                <Metric label="Unrealized" value={`${unrealizedGainLoss >= 0 ? "+" : ""}$${unrealizedGainLoss.toLocaleString(undefined, { minimumFractionDigits: 2 })}`} tone={unrealizedTone} />
-                <Metric label="Realized" value={`${realizedGainLoss >= 0 ? "+" : ""}$${realizedGainLoss.toLocaleString(undefined, { minimumFractionDigits: 2 })}`} tone={realizedTone} />
-                <Metric label="Combined" value={`${combinedGainLoss >= 0 ? "+" : ""}$${combinedGainLoss.toLocaleString(undefined, { minimumFractionDigits: 2 })}`} tone={combinedTone} />
+              <View style={styles.metricsStack}>
+                <Metric label={latestPriceLabel} value={latestPriceValue} tone="default" featured />
+                <View style={[styles.metricsRow, isTablet && styles.metricsRowTablet]}>
+                  <Metric label={quantityMetricLabel} value={quantityMetricValue} compact />
+                  <Metric label="Value" value={formatCurrencyValue(marketValue)} tone="default" compact />
+                </View>
               </View>
             </GlassCard>
           );
@@ -167,37 +240,142 @@ export default function HoldingsScreen() {
   );
 }
 
-function HistoricalValueChart({ points }: { points: HistoryPoint[] }) {
-  if (points.length === 0) {
+function HistoricalValueChart({ points, interval }: { points: HistoryPoint[]; interval: ChartInterval }) {
+  if (points.length < 2 || points.every((point) => point.value <= 0)) {
     return (
       <View style={styles.emptyChart}>
-        <Text style={styles.emptyChartText}>Historical values unavailable.</Text>
+        <Text style={styles.emptyChartText}>No historical line data yet.</Text>
       </View>
     );
   }
 
-  const maxValue = Math.max(...points.map((point) => point.value), 1);
+  const width = 320;
+  const height = 88;
+  const minValue = Math.min(...points.map((point) => point.value));
+  const maxValue = Math.max(...points.map((point) => point.value));
+  const range = Math.max(maxValue - minValue, 1);
+  const midValue = minValue + range / 2;
+  const xAxisLabels = getChartXAxisLabels(interval);
+  const polylinePoints = points
+    .map((point, index) => {
+      const x = (index / Math.max(points.length - 1, 1)) * width;
+      const y = height - ((point.value - minValue) / range) * (height - 12) - 6;
+      return `${x},${y}`;
+    })
+    .join(" ");
 
   return (
-    <View style={styles.chartTrack} accessibilityRole="image" accessibilityLabel="Historical value bar chart for selected interval.">
-      {points.map((point, index) => {
-        const heightRatio = point.value / maxValue;
-
-        return <View key={`${index}-${point.value}`} style={[styles.chartBar, { height: `${Math.max(heightRatio * 100, 8)}%` }]} />;
-      })}
+    <View style={styles.chartShell}>
+      <View style={styles.chartYAxis}>
+        <Text style={styles.chartAxisValue}>{formatAxisValue(maxValue)}</Text>
+        <Text style={styles.chartAxisValue}>{formatAxisValue(midValue)}</Text>
+        <Text style={styles.chartAxisValue}>{formatAxisValue(minValue)}</Text>
+      </View>
+      <View style={styles.chartMain}>
+        <View style={styles.chartTrack} accessibilityRole="image" accessibilityLabel="Historical line chart with price and time reference labels for the selected interval.">
+          <View style={styles.chartGridOverlay} pointerEvents="none">
+            <View style={styles.chartGridLine} />
+            <View style={styles.chartGridLine} />
+            <View style={styles.chartGridLine} />
+          </View>
+          <Svg width="100%" height={96} viewBox={`0 0 ${width} ${height}`}>
+            <Polyline
+              points={polylinePoints}
+              fill="none"
+              stroke={colors.primaryAction}
+              strokeWidth={3}
+              strokeLinejoin="round"
+              strokeLinecap="round"
+            />
+          </Svg>
+        </View>
+        <View style={styles.chartXAxis}>
+          <Text style={styles.chartAxisLabel}>{xAxisLabels.start}</Text>
+          <Text style={styles.chartAxisLabel}>{xAxisLabels.end}</Text>
+        </View>
+      </View>
     </View>
   );
 }
 
-function Metric({ label, value, tone = "default" }: { label: string; value: string; tone?: "default" | "gain" | "loss" }) {
+function getChartXAxisLabels(interval: ChartInterval) {
+  switch (interval) {
+    case "YTD":
+      return { start: "Jan", end: "Now" };
+    case "1Y":
+      return { start: "1Y ago", end: "Now" };
+    case "3Y":
+      return { start: "3Y ago", end: "Now" };
+    case "5Y":
+      return { start: "5Y ago", end: "Now" };
+    case "10Y":
+      return { start: "10Y ago", end: "Now" };
+    default:
+      return { start: "Start", end: "Now" };
+  }
+}
+
+function formatAxisValue(value: number) {
+  if (value >= 1_000_000_000) {
+    return `${(value / 1_000_000_000).toFixed(1)}B`;
+  }
+
+  if (value >= 1_000_000) {
+    return `${(value / 1_000_000).toFixed(value >= 100_000_000 ? 0 : 1)}M`;
+  }
+
+  if (value >= 1_000) {
+    return `${(value / 1_000).toFixed(value >= 100_000 ? 0 : 1)}K`;
+  }
+
+  return value.toFixed(0);
+}
+
+function Metric({
+  label,
+  value,
+  tone = "default",
+  compact = false,
+  featured = false
+}: {
+  label: string;
+  value: string;
+  tone?: "default" | "gain" | "loss";
+  compact?: boolean;
+  featured?: boolean;
+}) {
   return (
-    <View style={styles.metric} accessibilityLabel={`${label} ${value}`}>
+    <View style={[styles.metric, compact && styles.metricCompact, featured && styles.metricFeatured]} accessibilityLabel={`${label} ${value}`}>
       <Text style={styles.metricLabel}>{label}</Text>
-      <MoneyText tone={tone} variant="small" style={styles.metricValue}>
+      <MoneyText
+        tone={tone}
+        variant="small"
+        style={[styles.metricValue, compact && styles.metricValueCompact, featured && styles.metricValueFeatured]}
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        minimumFontScale={0.75}
+      >
         {value}
       </MoneyText>
     </View>
   );
+}
+
+function formatCurrencyValue(value: number, options?: { minimumFractionDigits?: number; maximumFractionDigits?: number }) {
+  return `${value.toLocaleString("vi-VN", {
+    minimumFractionDigits: options?.minimumFractionDigits ?? 0,
+    maximumFractionDigits: options?.maximumFractionDigits ?? 0
+  })} ₫`;
+}
+
+function formatCurrencySigned(value: number, options?: { minimumFractionDigits?: number; maximumFractionDigits?: number }) {
+  const sign = value >= 0 ? "+" : "-";
+  return `${sign}${formatCurrencyValue(Math.abs(value), options)}`;
+}
+
+function formatPercentSigned(value: number) {
+  const sign = value >= 0 ? "+" : "-";
+  return `${sign}${Math.abs(value).toFixed(2)}%`;
 }
 
 function getPricingStatusLabel(status?: "live" | "delayed" | "unavailable" | "cached") {
@@ -238,6 +416,17 @@ function getPricingBadgeTone(status?: "live" | "delayed" | "unavailable" | "cach
   }
 }
 
+function formatGoldPricingNote(note?: string | null, price?: number) {
+  const numericMatches = note?.match(/\d{1,3}(?:\.\d{3})*(?:,\d+)?/g) ?? [];
+  const fallbackBuy = Number.isFinite(price) && (price as number) > 0
+    ? `${(price as number).toLocaleString("vi-VN", { minimumFractionDigits: 0, maximumFractionDigits: 0 })} ₫/lượng`
+    : "--";
+  const buy = numericMatches[0] ? `${numericMatches[0]} ₫/lượng` : fallbackBuy;
+  const sell = numericMatches[1] ? `${numericMatches[1]} ₫/lượng` : "--";
+
+  return `Doji Hưng Thịnh Vượng\nBuy: ${buy}\nSell: ${sell}`;
+}
+
 function getSymbolSeed(symbol: string) {
   return symbol.split("").reduce((sum, char) => sum + char.charCodeAt(0), 0);
 }
@@ -255,13 +444,17 @@ function buildHistoricalSeriesBySymbol(
     const trendDirection = (seed % 2 === 0 ? 1 : -1) * ((seed % 7) / 10 + 0.35);
     const waveDirection = seed % 3 === 0 ? -1 : 1;
 
-    for (let index = 0; index < meta.points; index += 1) {
-      const progress = meta.points > 1 ? index / (meta.points - 1) : 1;
-      const trendOffset = trendDirection * meta.trendScale * (progress - 1);
-      const waveOffset = Math.sin(progress * Math.PI * 3 + seed) * meta.waveScale * waveDirection;
-      const multiplier = holding.symbol === "CASH" ? 1 : Math.max(0.72, 1 + trendOffset + waveOffset);
-      const price = holding.price * multiplier;
-      const value = Math.max(0, holding.shares * price);
+      if (!Number.isFinite(holding.price) || holding.price <= 0) {
+        valueSeriesBySymbol[holding.symbol] = [];
+        continue;
+      }
+
+      for (let index = 0; index < meta.points; index += 1) {
+        const progress = meta.points > 1 ? index / (meta.points - 1) : 1;
+        const trendOffset = trendDirection * meta.trendScale * (progress - 1);
+        const waveOffset = Math.sin(progress * Math.PI * 3 + seed) * meta.waveScale * waveDirection;
+        const multiplier = holding.symbol === "CASH" ? 1 : Math.max(0.72, 1 + trendOffset + waveOffset);
+        const value = Math.max(0, holding.price * multiplier);
 
       points.push(value);
     }
@@ -277,14 +470,7 @@ function buildHistoricalSeriesBySymbol(
   return holdings.reduce<Record<string, HistoryPoint[]>>((accumulator, holding) => {
     const symbolValues = valueSeriesBySymbol[holding.symbol] ?? [];
 
-    accumulator[holding.symbol] = symbolValues.map((value, index) => {
-      const totalAtPoint = totalSeries[index] ?? 0;
-
-      return {
-        value,
-        allocation: totalAtPoint > 0 ? (value / totalAtPoint) * 100 : 0
-      };
-    });
+    accumulator[holding.symbol] = symbolValues.map((value) => ({ value }));
 
     return accumulator;
   }, {});
@@ -292,23 +478,107 @@ function buildHistoricalSeriesBySymbol(
 
 const styles = StyleSheet.create({
   content: {
-    gap: spacing.md,
+    gap: spacing.lg,
     paddingBottom: spacing.xxl
+  },
+  pageHeader: {
+    marginBottom: spacing.sm
+  },
+  pageEyebrow: {
+    color: colors.primaryAction,
+    marginBottom: spacing.sm,
+    ...typography.eyebrow
+  },
+  pageTitle: {
+    color: colors.text,
+    marginBottom: spacing.sm,
+    ...typography.title
+  },
+  pageSubtitle: {
+    color: colors.textMuted,
+    maxWidth: 360,
+    ...typography.body
   },
   intervalCard: {
     borderRadius: radius.lg,
     backgroundColor: colors.surfaceElevated,
     padding: spacing.md
   },
+  intervalHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: spacing.sm,
+    marginBottom: spacing.sm
+  },
   intervalTitle: {
     color: colors.text,
-    marginBottom: spacing.sm,
     ...typography.label
   },
   intervalTabs: {
     flexDirection: "row",
     gap: spacing.sm,
     flexWrap: "wrap"
+  },
+  refreshButton: {
+    width: touchTargets.comfortable,
+    minHeight: touchTargets.comfortable,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primaryAction,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  refreshButtonDisabled: {
+    opacity: 0.7
+  },
+  refreshButtonText: {
+    color: colors.primaryActionText,
+    ...typography.label
+  },
+  refreshStatus: {
+    color: colors.textMuted,
+    marginTop: spacing.sm,
+    ...typography.body
+  },
+  refreshStatusError: {
+    color: colors.loss
+  },
+  debugCard: {
+    gap: spacing.xs
+  },
+  debugTitle: {
+    color: colors.text,
+    ...typography.label
+  },
+  debugTestButton: {
+    minHeight: touchTargets.comfortable,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primaryAction,
+    paddingHorizontal: spacing.md,
+    alignItems: "center",
+    justifyContent: "center",
+    flexDirection: "row",
+    gap: spacing.xs,
+    alignSelf: "flex-start",
+    marginTop: spacing.xs
+  },
+  debugTestButtonText: {
+    color: colors.primaryActionText,
+    ...typography.label
+  },
+  debugItem: {
+    marginTop: spacing.sm,
+    paddingTop: spacing.sm,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.border
+  },
+  debugSymbol: {
+    color: colors.text,
+    ...typography.label
+  },
+  debugText: {
+    color: colors.textMuted,
+    ...typography.caption
   },
   intervalTab: {
     minHeight: touchTargets.comfortable,
@@ -339,7 +609,9 @@ const styles = StyleSheet.create({
   },
   card: {
     borderRadius: radius.lg,
-    backgroundColor: colors.surface
+    backgroundColor: colors.surfaceElevated,
+    borderColor: "rgba(246, 250, 255, 0.16)",
+    marginBottom: spacing.sm
   },
   cardTablet: {
     padding: spacing.xl
@@ -419,19 +691,53 @@ const styles = StyleSheet.create({
   historyDrift: {
     ...typography.valueSmall
   },
-  chartTrack: {
-    minHeight: 74,
+  chartShell: {
     flexDirection: "row",
-    alignItems: "flex-end",
-    gap: 3,
-    paddingTop: spacing.sm
+    alignItems: "stretch",
+    gap: spacing.xs
   },
-  chartBar: {
+  chartYAxis: {
+    justifyContent: "space-between",
+    paddingVertical: spacing.xs,
+    minWidth: 36
+  },
+  chartAxisValue: {
+    color: colors.textMuted,
+    fontSize: 11,
+    lineHeight: 14
+  },
+  chartMain: {
     flex: 1,
-    borderRadius: radius.sm,
-    backgroundColor: colors.chartGlow,
-    borderWidth: 1,
-    borderColor: colors.primaryAction
+    gap: spacing.xs
+  },
+  chartTrack: {
+    minHeight: 96,
+    borderRadius: radius.md,
+    backgroundColor: "rgba(200, 255, 46, 0.06)",
+    paddingHorizontal: spacing.xs,
+    paddingVertical: spacing.xs,
+    justifyContent: "center",
+    overflow: "hidden"
+  },
+  chartGridOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    justifyContent: "space-between",
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.xs
+  },
+  chartGridLine: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: "rgba(255, 255, 255, 0.12)"
+  },
+  chartXAxis: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center"
+  },
+  chartAxisLabel: {
+    color: colors.textMuted,
+    fontSize: 11,
+    lineHeight: 14
   },
   emptyChart: {
     minHeight: 64,
@@ -456,9 +762,14 @@ const styles = StyleSheet.create({
     color: colors.primaryAction,
     ...typography.valueSmall
   },
+  metricsStack: {
+    gap: spacing.md,
+    marginTop: spacing.sm
+  },
   metricsRow: {
     flexDirection: "row",
-    gap: spacing.sm
+    gap: spacing.sm,
+    marginTop: spacing.xs
   },
   metricsRowTablet: {
     gap: spacing.md
@@ -468,7 +779,16 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
     backgroundColor: colors.surfaceMuted,
     padding: spacing.md,
-    minHeight: touchTargets.comfortable
+    minHeight: touchTargets.comfortable,
+    justifyContent: "center",
+    minWidth: 0
+  },
+  metricFeatured: {
+    flexBasis: "100%",
+    marginBottom: spacing.xs
+  },
+  metricCompact: {
+    minWidth: 0
   },
   metricLabel: {
     color: colors.textMuted,
@@ -478,5 +798,11 @@ const styles = StyleSheet.create({
   metricValue: {
     color: colors.text,
     ...typography.valueSmall
+  },
+  metricValueFeatured: {
+    flexShrink: 1
+  },
+  metricValueCompact: {
+    flexShrink: 1
   }
 });

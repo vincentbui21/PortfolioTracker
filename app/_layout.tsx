@@ -24,6 +24,7 @@ export default function RootLayout() {
 function PortfolioBootstrapper() {
   const setLoading = usePortfolioStore((state) => state.setLoading);
   const setOffline = usePortfolioStore((state) => state.setOffline);
+  const refreshPortfolio = usePortfolioStore((state) => state.refreshPortfolio);
 
   useEffect(() => {
     let isMounted = true;
@@ -31,6 +32,10 @@ function PortfolioBootstrapper() {
     void (async () => {
       try {
         await bootstrapPortfolioStore();
+
+        if (isMounted && Platform.OS !== "web") {
+          void refreshPortfolio();
+        }
       } finally {
         if (isMounted) {
           setLoading(false);
@@ -41,7 +46,7 @@ function PortfolioBootstrapper() {
     return () => {
       isMounted = false;
     };
-  }, [setLoading]);
+  }, [refreshPortfolio, setLoading]);
 
   useEffect(() => {
     if (Platform.OS !== "web" || typeof window === "undefined") {

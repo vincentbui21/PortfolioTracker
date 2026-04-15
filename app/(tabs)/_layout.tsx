@@ -56,6 +56,13 @@ export default function TabsLayout() {
         }}
       />
       <Tabs.Screen
+        name="audit"
+        options={{
+          title: "Audit",
+          tabBarIcon: ({ color }) => <TabIcon name="document-text-outline" color={color} />
+        }}
+      />
+      <Tabs.Screen
         name="settings"
         options={{
           title: "Settings",

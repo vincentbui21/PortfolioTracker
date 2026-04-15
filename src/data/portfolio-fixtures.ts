@@ -1,3 +1,5 @@
+import type { QuantityUnit } from "@/src/data/asset-units";
+
 export type PortfolioHolding = {
   symbol: string;
   name: string;
@@ -43,10 +45,13 @@ export type BuyTransaction = {
   id: string;
   symbol: string;
   quantity: number;
+  quantityUnit?: QuantityUnit;
   investedAmount: number;
   acquisitionFees: number;
   tradeDate: string;
   unitPrice: number;
+  cashAnnualInterestRate?: number;
+  cashTermMonths?: number;
   createdAt: string;
   syncStatus?: "synced" | "pending" | "syncing" | "success" | "failed";
 };
@@ -83,16 +88,19 @@ export type SellTransaction = {
   id: string;
   symbol: string;
   quantity: number;
+  quantityUnit?: QuantityUnit;
   proceeds: number;
   tradeDate: string;
   unitPrice: number;
   costBasisDisposed: number;
   realizedGainLoss: number;
+  cashEstimatedInterest?: number;
+  cashEarlyWithdrawalApplied?: boolean;
   createdAt: string;
   syncStatus?: "synced" | "pending" | "syncing" | "success" | "failed";
 };
 
-export type AssetClassKey = "all" | "equities" | "etfs" | "cash";
+export type AssetClassKey = "all" | "funds" | "gold" | "etfs" | "cash";
 
 export type AssetClassSummary = {
   key: AssetClassKey;
@@ -102,101 +110,108 @@ export type AssetClassSummary = {
   allocation: number;
 };
 
-export const portfolioFixtures = {
-  portfolioName: "Personal Portfolio",
-  totalValue: 42965.24,
-  overallGainLoss: 7421.62,
-  overallGainLossPercent: 17.28,
-  dayChange: 124.44,
-  dayChangePercent: 0.29,
+export type PortfolioFixtures = {
+  portfolioName: string;
+  totalValue: number;
+  overallGainLoss: number;
+  overallGainLossPercent: number;
+  dayChange: number;
+  dayChangePercent: number;
+  realizedGainLoss: number;
+  realizedGainLossPercent: number;
+  realizedGainLossBySymbol: Record<string, number>;
+  selectedAssetClass: AssetClassKey;
+  holdings: PortfolioHolding[];
+  assetClassSummaries: AssetClassSummary[];
+  activities: PortfolioActivity[];
+  transactions: BuyTransaction[];
+  sellTransactions: SellTransaction[];
+  auditRecords: TransactionAuditRecord[];
+};
+
+export const portfolioFixtures: PortfolioFixtures = {
+  portfolioName: "Investment Portfolio",
+  totalValue: 0,
+  overallGainLoss: 0,
+  overallGainLossPercent: 0,
+  dayChange: 0,
+  dayChangePercent: 0,
   realizedGainLoss: 0,
   realizedGainLossPercent: 0,
   realizedGainLossBySymbol: {} as Record<string, number>,
   selectedAssetClass: "all" as AssetClassKey,
   holdings: [
     {
-      symbol: "VTI",
-      name: "Vanguard Total Market",
-      shares: 42,
-      price: 258.12,
-      costBasis: 10120.5,
-      allocation: 35.1
+      symbol: "DCDS",
+      name: "DCDS Mutual Fund",
+      shares: 0,
+      price: 0,
+      costBasis: 0,
+      allocation: 0
     },
     {
-      symbol: "AAPL",
-      name: "Apple",
-      shares: 24,
-      price: 193.12,
-      costBasis: 3900,
-      allocation: 20.5
+      symbol: "GOLD",
+      name: "DOJI Gold",
+      shares: 0,
+      price: 0,
+      costBasis: 0,
+      allocation: 0
     },
     {
-      symbol: "MSFT",
-      name: "Microsoft",
-      shares: 18,
-      price: 412.44,
-      costBasis: 6510.15,
-      allocation: 17.3
+      symbol: "VN100",
+      name: "VN100 ETF",
+      shares: 0,
+      price: 0,
+      costBasis: 0,
+      allocation: 0
     },
     {
       symbol: "CASH",
-      name: "Cash reserve",
-      shares: 1,
-      price: 12000,
-      costBasis: 12000,
-      allocation: 27.1
+      name: "Bank Cash",
+      shares: 0,
+      price: 0,
+      costBasis: 0,
+      allocation: 0
     }
   ] satisfies PortfolioHolding[],
   assetClassSummaries: [
     {
       key: "all",
       label: "All assets",
-      value: 42965.24,
-      gainLoss: 7421.62,
-      allocation: 100
+      value: 0,
+      gainLoss: 0,
+      allocation: 0
     },
     {
-      key: "equities",
-      label: "Equities",
-      value: 23360.44,
-      gainLoss: 4182.09,
-      allocation: 54.4
+      key: "funds",
+      label: "Funds",
+      value: 0,
+      gainLoss: 0,
+      allocation: 0
+    },
+    {
+      key: "gold",
+      label: "Gold",
+      value: 0,
+      gainLoss: 0,
+      allocation: 0
     },
     {
       key: "etfs",
       label: "ETFs",
-      value: 10840.56,
-      gainLoss: 2211.14,
-      allocation: 25.2
+      value: 0,
+      gainLoss: 0,
+      allocation: 0
     },
     {
       key: "cash",
       label: "Cash",
-      value: 12000,
+      value: 0,
       gainLoss: 0,
-      allocation: 27.1
+      allocation: 0
     }
   ] satisfies AssetClassSummary[],
-  activities: [
-    {
-      id: "1",
-      title: "Sync restored after reconnect",
-      detail: "Portfolio values refreshed from the local cache and the latest market snapshot was merged.",
-      timestamp: "2h ago"
-    },
-    {
-      id: "2",
-      title: "Buy order recorded for VTI",
-      detail: "New accumulation event queued into the transaction ledger with fee tracking enabled.",
-      timestamp: "Yesterday"
-    },
-    {
-      id: "3",
-      title: "Allocation chart updated",
-      detail: "Core holdings crossed the 70 percent threshold and the projection state recalculated.",
-      timestamp: "Mon"
-    }
-  ] satisfies PortfolioActivity[],
+  activities: [] satisfies PortfolioActivity[],
   transactions: [] satisfies BuyTransaction[],
   sellTransactions: [] satisfies SellTransaction[],
   auditRecords: [] satisfies TransactionAuditRecord[]

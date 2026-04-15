@@ -12,6 +12,18 @@ import {
 	type TransactionPositionSnapshot
 } from "@/src/data/portfolio-fixtures";
 import {
+	convertToBaseQuantity,
+	formatQuantityForDisplay,
+	normalizeQuantityUnitForSymbol,
+	type QuantityUnit
+} from "@/src/data/asset-units";
+import {
+	deriveCashPosition,
+	estimateCashWithdrawal,
+	EARLY_WITHDRAWAL_ANNUAL_RATE_PERCENT,
+	type CashMaturityDecision
+} from "@/src/data/cash-interest";
+import {
 	appendGoogleDriveChangeLog,
 	readGoogleDriveBackup,
 	writeGoogleDriveSnapshotArtifact,
@@ -36,6 +48,19 @@ const SECURE_ACTIVE_SESSION_KEY = `${SECURE_SESSION_NAMESPACE}.active-session`;
 const SECURE_FALLBACK_NAMESPACE = `${SECURE_SESSION_NAMESPACE}.fallback`;
 const SYNC_PIPELINE_DEVICE_ID = "portfolio-tracker-device";
 const SYNC_PROGRESS_EVENT_TYPE = buildCanonicalSyncEventType("sync", "dispatch", "status");
+
+function delay(ms: number) {
+	return new Promise<void>((resolve) => {
+		setTimeout(resolve, Math.max(0, ms));
+	});
+}
+
+function formatVndAlertValue(value: number, options?: { minimumFractionDigits?: number; maximumFractionDigits?: number }) {
+	return `${value.toLocaleString("vi-VN", {
+		minimumFractionDigits: options?.minimumFractionDigits ?? 0,
+		maximumFractionDigits: options?.maximumFractionDigits ?? 0
+	})} ₫`;
+}
 
 type SyncSessionContext = {
 	accountId: string;
@@ -71,6 +96,7 @@ type SecureActiveSessionRecord = {
 type PersistedAccountSnapshot = {
 	portfolioName: string;
 	holdings: typeof portfolioFixtures.holdings;
+	cashMaturityDecisions: CashMaturityDecision[];
 	totalValue: number;
 	overallGainLoss: number;
 	overallGainLossPercent: number;
@@ -340,23 +366,30 @@ type CanonicalPerformanceSummary = {
 export type BuyTransactionInput = {
 	symbol: string;
 	quantity: number;
+	quantityUnit?: QuantityUnit;
 	investedAmount: number;
 	tradeDate: string;
 	acquisitionFees: number;
+	cashAnnualInterestRate?: number;
+	cashTermMonths?: number;
 };
 
 export type EditTransactionInput = {
 	transactionId: string;
 	quantity: number;
+	quantityUnit?: QuantityUnit;
 	investedAmount: number;
 	tradeDate: string;
 	acquisitionFees: number;
+	cashAnnualInterestRate?: number;
+	cashTermMonths?: number;
 	offlineGuardAcknowledged?: boolean;
 };
 
 export type SellTransactionInput = {
 	symbol: string;
 	quantity: number;
+	quantityUnit?: QuantityUnit;
 	proceeds: number;
 	tradeDate: string;
 };
@@ -433,11 +466,30 @@ function getAssetClassForSymbol(symbol: string) {
 		return "cash" as const;
 	}
 
-	if (symbol === "VTI") {
+	if (symbol === "VN100") {
 		return "etfs" as const;
 	}
 
-	return "equities" as const;
+	if (symbol === "GOLD") {
+		return "gold" as const;
+	}
+
+	return "funds" as const;
+}
+
+function normalizeSelectedAssetClass(selectedAssetClass: unknown): typeof portfolioFixtures.selectedAssetClass {
+	switch (selectedAssetClass) {
+		case "all":
+		case "funds":
+		case "gold":
+		case "etfs":
+		case "cash":
+			return selectedAssetClass;
+		case "equities":
+			return "funds";
+		default:
+			return portfolioFixtures.selectedAssetClass;
+	}
 }
 
 function formatRelativeTimestamp(date: Date) {
@@ -445,29 +497,104 @@ function formatRelativeTimestamp(date: Date) {
 }
 
 function normalizeTransactionValues({
+	symbol,
 	quantity,
+	quantityUnit,
 	investedAmount,
 	acquisitionFees,
 	tradeDate
 }: {
+	symbol: string;
 	quantity: number;
+	quantityUnit?: QuantityUnit;
 	investedAmount: number;
 	acquisitionFees: number;
 	tradeDate: string;
 }) {
-	const normalizedQuantity = roundQuantity(quantity);
+	const normalizedQuantityUnit = normalizeQuantityUnitForSymbol(symbol, quantityUnit);
 	const normalizedInvestedAmount = roundCurrency(investedAmount);
 	const normalizedAcquisitionFees = roundCurrency(acquisitionFees);
 	const normalizedTradeDate = tradeDate.trim();
-	const unitPrice = roundCurrency(normalizedInvestedAmount / normalizedQuantity);
+	const convertedQuantity = convertToBaseQuantity(symbol, quantity, normalizedQuantityUnit);
+	const normalizedQuantity = symbol === "CASH"
+		? roundQuantity(normalizedInvestedAmount)
+		: convertedQuantity;
+	const unitPrice = symbol === "CASH"
+		? 1
+		: normalizedQuantity > 0 ? roundCurrency(normalizedInvestedAmount / normalizedQuantity) : 0;
 
 	return {
 		quantity: normalizedQuantity,
+		quantityUnit: normalizedQuantityUnit,
 		investedAmount: normalizedInvestedAmount,
 		acquisitionFees: normalizedAcquisitionFees,
 		tradeDate: normalizedTradeDate,
 		unitPrice
 	};
+}
+
+function getCashDepositValidationError({
+	symbol,
+	cashAnnualInterestRate,
+	cashTermMonths
+}: {
+	symbol: string;
+	cashAnnualInterestRate?: number;
+	cashTermMonths?: number;
+}) {
+	if (symbol !== "CASH") {
+		return null;
+	}
+
+	if (!Number.isFinite(cashAnnualInterestRate) || (cashAnnualInterestRate ?? 0) <= 0) {
+		return "Enter a valid annual interest rate greater than zero for the cash deposit.";
+	}
+
+	if (!Number.isFinite(cashTermMonths) || (cashTermMonths ?? 0) <= 0) {
+		return "Enter a valid deposit term in months for the cash deposit.";
+	}
+
+	return null;
+}
+
+function applyCashPositionToHoldings({
+	holdings,
+	transactions,
+	sellTransactions,
+	decisions = [],
+	asOfDate = new Date().toISOString().slice(0, 10)
+}: {
+	holdings: PricingAwareHolding[];
+	transactions: BuyTransactionRecord[];
+	sellTransactions: SellTransactionRecord[];
+	decisions?: CashMaturityDecision[];
+	asOfDate?: string;
+}) {
+	const cashPosition = deriveCashPosition({
+		transactions,
+		sellTransactions,
+		decisions,
+		asOfDate
+	});
+
+	return holdings.map((holding) => {
+		if (holding.symbol !== "CASH") {
+			return holding;
+		}
+
+		return {
+			...holding,
+			shares: roundQuantity(cashPosition.principal),
+			costBasis: roundCurrency(cashPosition.principal),
+			price: cashPosition.principal > 0 ? roundCurrency(cashPosition.currentValue / cashPosition.principal) : 0,
+			pricingStatus: "cached",
+			pricingUpdatedAt: asOfDate,
+			pricingSource: "Bank cash estimator",
+			pricingNote: cashPosition.principal > 0
+				? `Estimated profit ${formatVndAlertValue(cashPosition.estimatedProfit)} at ${cashPosition.weightedAnnualInterestRate.toLocaleString("vi-VN", { minimumFractionDigits: 1, maximumFractionDigits: 2 })}%/year. Early withdrawal uses ${EARLY_WITHDRAWAL_ANNUAL_RATE_PERCENT}%/year on the withdrawn amount.`
+				: "No active bank cash deposits."
+		};
+	});
 }
 
 function getAuditOperationLabel(operation: TransactionAuditOperation) {
@@ -647,22 +774,44 @@ function mergeMarketQuotesIntoHoldings({
 function summarizePricingStatus(quotes: Record<string, MarketQuote>) {
 	return summarizeQuoteHealth(Object.values(quotes));
 }
+
+function toDebugErrorMessage(error: unknown) {
+	if (error instanceof Error) {
+		return error.message;
+	}
+
+	if (typeof error === "string") {
+		return error;
+	}
+
+	try {
+		return JSON.stringify(error);
+	} catch {
+		return "Unknown error";
+	}
+}
 function normalizeSellTransactionValues({
+	symbol,
 	quantity,
+	quantityUnit,
 	proceeds,
 	tradeDate
 }: {
+	symbol: string;
 	quantity: number;
+	quantityUnit?: QuantityUnit;
 	proceeds: number;
 	tradeDate: string;
 }) {
-	const normalizedQuantity = roundQuantity(quantity);
+	const normalizedQuantityUnit = normalizeQuantityUnitForSymbol(symbol, quantityUnit);
+	const normalizedQuantity = convertToBaseQuantity(symbol, quantity, normalizedQuantityUnit);
 	const normalizedProceeds = roundCurrency(proceeds);
 	const normalizedTradeDate = tradeDate.trim();
-	const unitPrice = roundCurrency(normalizedProceeds / normalizedQuantity);
+	const unitPrice = normalizedQuantity > 0 ? roundCurrency(normalizedProceeds / normalizedQuantity) : 0;
 
 	return {
 		quantity: normalizedQuantity,
+		quantityUnit: normalizedQuantityUnit,
 		proceeds: normalizedProceeds,
 		tradeDate: normalizedTradeDate,
 		unitPrice
@@ -699,6 +848,7 @@ function createBaselineAccountSnapshot(selectedAssetClass = portfolioFixtures.se
 	return {
 		portfolioName: portfolioFixtures.portfolioName,
 		holdings: portfolioFixtures.holdings.map((holding) => ({ ...holding })),
+		cashMaturityDecisions: [],
 		totalValue: portfolioFixtures.totalValue,
 		overallGainLoss: portfolioFixtures.overallGainLoss,
 		overallGainLossPercent: portfolioFixtures.overallGainLossPercent,
@@ -745,11 +895,15 @@ function normalizePersistedAccountSnapshot(
 		return baseline;
 	}
 
+	const normalizedHoldings = snapshot.holdings ?? baseline.holdings;
+	const normalizedAssetClassSummaries = derivePortfolioSnapshot(normalizedHoldings as PricingAwareHolding[]).assetClassSummaries;
+
 	return {
 		...baseline,
 		...snapshot,
-		holdings: snapshot.holdings ?? baseline.holdings,
-		assetClassSummaries: snapshot.assetClassSummaries ?? baseline.assetClassSummaries,
+		holdings: normalizedHoldings,
+		cashMaturityDecisions: snapshot.cashMaturityDecisions ?? baseline.cashMaturityDecisions,
+		assetClassSummaries: normalizedAssetClassSummaries,
 		activities: snapshot.activities ?? baseline.activities,
 		transactions: snapshot.transactions ?? baseline.transactions,
 		sellTransactions: snapshot.sellTransactions ?? baseline.sellTransactions,
@@ -758,9 +912,9 @@ function normalizePersistedAccountSnapshot(
 		realizedGainLossBySymbol: snapshot.realizedGainLossBySymbol ?? baseline.realizedGainLossBySymbol,
 		unrealizedGainLossBySymbol: snapshot.unrealizedGainLossBySymbol ?? baseline.unrealizedGainLossBySymbol,
 		combinedGainLossBySymbol: snapshot.combinedGainLossBySymbol ?? baseline.combinedGainLossBySymbol,
-		selectedAssetClass: snapshot.selectedAssetClass ?? baseline.selectedAssetClass,
+		selectedAssetClass: normalizeSelectedAssetClass(snapshot.selectedAssetClass ?? baseline.selectedAssetClass),
 		lastUpdatedAt: snapshot.lastUpdatedAt ?? baseline.lastUpdatedAt,
-		criticalSyncNotifications: snapshot.criticalSyncNotifications ?? baseline.criticalSyncNotifications,
+		criticalSyncNotifications: sanitizeCriticalSyncNotifications(snapshot.criticalSyncNotifications ?? baseline.criticalSyncNotifications),
 		milestoneAlertState: snapshot.milestoneAlertState ?? baseline.milestoneAlertState,
 		syncProgressStates: snapshot.syncProgressStates ?? baseline.syncProgressStates,
 		syncTelemetryRecords: snapshot.syncTelemetryRecords ?? baseline.syncTelemetryRecords,
@@ -772,6 +926,7 @@ function buildPersistedAccountSnapshot(state: Record<string, any>): PersistedAcc
 	return normalizePersistedAccountSnapshot({
 		portfolioName: state.portfolioName,
 		holdings: state.holdings,
+		cashMaturityDecisions: state.cashMaturityDecisions,
 		totalValue: state.totalValue,
 		overallGainLoss: state.overallGainLoss,
 		overallGainLossPercent: state.overallGainLossPercent,
@@ -978,7 +1133,8 @@ function resolveHybridConflictSnapshots({
 	const reconciledSnapshot = recomputeFromTransactions({
 		startingHoldings: createValuationBaselineHoldings(lwwSnapshot.holdings as PricingAwareHolding[]),
 		transactions: mergedTransactions,
-		sellTransactions: mergedSellTransactions
+		sellTransactions: mergedSellTransactions,
+		decisions: lwwSnapshot.cashMaturityDecisions ?? []
 	});
 	const realizedTotals = deriveRealizedTotalsFromSellTransactions(mergedSellTransactions);
 	const canonicalPerformance = deriveCanonicalPerformanceSummary({
@@ -1341,6 +1497,24 @@ async function persistAccountSyncArtifacts({
 	await persistGoogleDriveBackupSnapshot({ session, state });
 }
 
+async function persistAccountSyncArtifactsSafely({
+	session,
+	state,
+	context
+}: {
+	session: SyncSessionContext | null;
+	state: Record<string, any>;
+	context: string;
+}) {
+	try {
+		await persistAccountSyncArtifacts({ session, state });
+		return null;
+	} catch (error) {
+		console.error(`${context} persistence failed`, error);
+		return "Saved locally, but backup sync will retry later.";
+	}
+}
+
 async function persistSecureSessionArtifacts({
 	session,
 	sessionToken,
@@ -1462,11 +1636,15 @@ function getTransactionValidationError({
 	}
 
 	if (!Number.isFinite(quantity) || quantity <= 0) {
-		return "Enter a valid quantity greater than zero.";
+		return symbol === "CASH"
+			? "Enter a valid deposit amount greater than zero."
+			: "Enter a valid quantity greater than zero.";
 	}
 
 	if (!Number.isFinite(investedAmount) || investedAmount <= 0) {
-		return "Enter a valid invested amount greater than zero.";
+		return symbol === "CASH"
+			? "Enter a valid cash amount greater than zero."
+			: "Enter a valid invested amount greater than zero.";
 	}
 
 	if (!Number.isFinite(acquisitionFees) || acquisitionFees < 0) {
@@ -1489,12 +1667,14 @@ function getTransactionValidationError({
 function getSellTransactionValidationError({
 	symbol,
 	quantity,
+	quantityUnit,
 	proceeds,
 	tradeDate,
 	availableQuantity
 }: {
 	symbol: string;
 	quantity: number;
+	quantityUnit?: QuantityUnit;
 	proceeds: number;
 	tradeDate: string;
 	availableQuantity: number;
@@ -1510,7 +1690,9 @@ function getSellTransactionValidationError({
 	}
 
 	if (quantity > availableQuantity) {
-		return `You can only sell up to ${availableQuantity.toFixed(4)} shares.`;
+		return symbol === "CASH"
+			? `You can only withdraw up to ${formatVndAlertValue(availableQuantity)} of bank principal.`
+			: `You can only sell up to ${formatQuantityForDisplay(symbol, availableQuantity, quantityUnit)}.`;
 	}
 
 	return null;
@@ -1631,32 +1813,18 @@ function applySellTransactionToHoldings({
 	const nextShares = roundQuantity(Math.max(existingHolding.shares - transaction.quantity, 0));
 	const nextCostBasis = roundCurrency(Math.max(existingHolding.costBasis - costBasisDisposed, 0));
 
-	const holdingsAfterSell = holdings
-		.map((holding) => {
-			if (holding.symbol !== symbol) {
-				return holding;
-			}
+	return holdings.map((holding) => {
+		if (holding.symbol !== symbol) {
+			return holding;
+		}
 
-			return {
-				...holding,
-				shares: nextShares,
-				costBasis: nextCostBasis,
-				price: holding.price
-			};
-		});
-
-	const cashHoldingIndex = holdingsAfterSell.findIndex((holding) => holding.symbol === "CASH");
-
-	if (cashHoldingIndex >= 0) {
-		const cashHolding = holdingsAfterSell[cashHoldingIndex];
-		holdingsAfterSell[cashHoldingIndex] = {
-			...cashHolding,
-			price: roundCurrency(cashHolding.price + transaction.proceeds),
-			costBasis: roundCurrency(cashHolding.costBasis + transaction.proceeds)
+		return {
+			...holding,
+			shares: nextShares,
+			costBasis: nextCostBasis,
+			price: holding.price
 		};
-	}
-
-	return holdingsAfterSell;
+	});
 }
 
 function getChangedFields(
@@ -1665,7 +1833,7 @@ function getChangedFields(
 ) {
 	const changedFields: Array<"quantity" | "investedAmount" | "acquisitionFees" | "tradeDate" | "unitPrice"> = [];
 
-	if (before.quantity !== after.quantity) {
+	if (before.quantity !== after.quantity || before.quantityUnit !== after.quantityUnit) {
 		changedFields.push("quantity");
 	}
 
@@ -1682,6 +1850,10 @@ function getChangedFields(
 	}
 
 	if (before.unitPrice !== after.unitPrice) {
+		changedFields.push("unitPrice");
+	}
+
+	if (before.cashAnnualInterestRate !== after.cashAnnualInterestRate || before.cashTermMonths !== after.cashTermMonths) {
 		changedFields.push("unitPrice");
 	}
 
@@ -1748,11 +1920,13 @@ function deriveCanonicalPerformanceSummary({
 function recomputeFromTransactions({
 	startingHoldings,
 	transactions,
-	sellTransactions
+	sellTransactions,
+	decisions = []
 }: {
 	startingHoldings: PricingAwareHolding[];
 	transactions: BuyTransactionRecord[];
 	sellTransactions: SellTransactionRecord[];
+	decisions?: CashMaturityDecision[];
 }) {
 	let holdings = startingHoldings.map((holding) => ({ ...holding }));
 
@@ -1763,6 +1937,8 @@ function recomputeFromTransactions({
 	for (const transaction of sellTransactions) {
 		holdings = applySellTransactionToHoldings({ holdings, transaction });
 	}
+
+	holdings = applyCashPositionToHoldings({ holdings, transactions, sellTransactions, decisions });
 
 	return derivePortfolioSnapshot(holdings);
 }
@@ -1825,11 +2001,18 @@ function derivePortfolioSnapshot(holdings: PricingAwareHolding[]): PortfolioSnap
 		};
 	});
 
-	const equitiesValue = holdingsWithAllocation
-		.filter((holding) => getAssetClassForSymbol(holding.symbol) === "equities")
+	const fundsValue = holdingsWithAllocation
+		.filter((holding) => getAssetClassForSymbol(holding.symbol) === "funds")
 		.reduce((sum, holding) => sum + holding.shares * holding.price, 0);
-	const equitiesCost = holdingsWithAllocation
-		.filter((holding) => getAssetClassForSymbol(holding.symbol) === "equities")
+	const fundsCost = holdingsWithAllocation
+		.filter((holding) => getAssetClassForSymbol(holding.symbol) === "funds")
+		.reduce((sum, holding) => sum + holding.costBasis, 0);
+
+	const goldValue = holdingsWithAllocation
+		.filter((holding) => getAssetClassForSymbol(holding.symbol) === "gold")
+		.reduce((sum, holding) => sum + holding.shares * holding.price, 0);
+	const goldCost = holdingsWithAllocation
+		.filter((holding) => getAssetClassForSymbol(holding.symbol) === "gold")
 		.reduce((sum, holding) => sum + holding.costBasis, 0);
 
 	const etfValue = holdingsWithAllocation
@@ -1842,6 +2025,9 @@ function derivePortfolioSnapshot(holdings: PricingAwareHolding[]): PortfolioSnap
 	const cashValue = holdingsWithAllocation
 		.filter((holding) => getAssetClassForSymbol(holding.symbol) === "cash")
 		.reduce((sum, holding) => sum + holding.shares * holding.price, 0);
+	const cashCostBasis = holdingsWithAllocation
+		.filter((holding) => getAssetClassForSymbol(holding.symbol) === "cash")
+		.reduce((sum, holding) => sum + holding.costBasis, 0);
 
 	return {
 		holdings: holdingsWithAllocation,
@@ -1857,11 +2043,18 @@ function derivePortfolioSnapshot(holdings: PricingAwareHolding[]): PortfolioSnap
 				allocation: 100
 			},
 			{
-				key: "equities",
-				label: "Equities",
-				value: roundCurrency(equitiesValue),
-				gainLoss: roundCurrency(equitiesValue - equitiesCost),
-				allocation: totalValue > 0 ? roundCurrency((equitiesValue / totalValue) * 100) : 0
+				key: "funds",
+				label: "Funds",
+				value: roundCurrency(fundsValue),
+				gainLoss: roundCurrency(fundsValue - fundsCost),
+				allocation: totalValue > 0 ? roundCurrency((fundsValue / totalValue) * 100) : 0
+			},
+			{
+				key: "gold",
+				label: "Gold",
+				value: roundCurrency(goldValue),
+				gainLoss: roundCurrency(goldValue - goldCost),
+				allocation: totalValue > 0 ? roundCurrency((goldValue / totalValue) * 100) : 0
 			},
 			{
 				key: "etfs",
@@ -1874,7 +2067,7 @@ function derivePortfolioSnapshot(holdings: PricingAwareHolding[]): PortfolioSnap
 				key: "cash",
 				label: "Cash",
 				value: roundCurrency(cashValue),
-				gainLoss: 0,
+				gainLoss: roundCurrency(cashValue - cashCostBasis),
 				allocation: totalValue > 0 ? roundCurrency((cashValue / totalValue) * 100) : 0
 			}
 		]
@@ -1883,12 +2076,21 @@ function derivePortfolioSnapshot(holdings: PricingAwareHolding[]): PortfolioSnap
 
 async function fetchLatestValuationsFromPricing(
 	holdings: PricingAwareHolding[],
-	baselineTotalValue: number
+	baselineTotalValue: number,
+	transactions: BuyTransactionRecord[],
+	sellTransactions: SellTransactionRecord[],
+	decisions: CashMaturityDecision[]
 ): Promise<RefreshResult> {
 	const symbols = holdings.filter((holding) => holding.symbol !== "CASH").map((holding) => holding.symbol);
 	const quotes = await fetchMarketQuotes(symbols, REFRESH_MAX_DELAY_MS - 250);
 	const refreshedAt = new Date().toISOString();
-	const updatedHoldings = mergeMarketQuotesIntoHoldings({ holdings, quotes, asOf: refreshedAt });
+	const updatedHoldings = applyCashPositionToHoldings({
+		holdings: mergeMarketQuotesIntoHoldings({ holdings, quotes, asOf: refreshedAt }),
+		transactions,
+		sellTransactions,
+		decisions,
+		asOfDate: refreshedAt.slice(0, 10)
+	});
 	const snapshot = derivePortfolioSnapshot(updatedHoldings);
 	const totalValue = snapshot.totalValue;
 	const dayChange = roundCurrency(totalValue - baselineTotalValue);
@@ -1930,6 +2132,7 @@ type PortfolioStore = typeof portfolioFixtures & {
 	combinedGainLossPercent: number;
 	unrealizedGainLossBySymbol: Record<string, number>;
 	combinedGainLossBySymbol: Record<string, number>;
+	cashMaturityDecisions: CashMaturityDecision[];
 	syncTelemetryRecords: SyncTelemetryRecord[];
 	notificationPreferences: NotificationPreferenceState;
 	criticalSyncNotifications: CriticalSyncNotification[];
@@ -1956,6 +2159,7 @@ type PortfolioStore = typeof portfolioFixtures & {
 	setOffline: (isOffline: boolean) => void;
 	setDataStale: (isDataStale: boolean) => void;
 	setSelectedAssetClass: (selectedAssetClass: PortfolioStore["selectedAssetClass"]) => void;
+	setCashMaturityDecision: (input: { lotId: string; maturityDate: string; action: CashMaturityDecision["action"] }) => Promise<{ success: boolean; message: string }>;
 };
 
 export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
@@ -1982,6 +2186,7 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 		combinedGainLossPercent: portfolioFixtures.overallGainLossPercent,
 		unrealizedGainLossBySymbol: deriveUnrealizedGainLossBySymbol(portfolioFixtures.holdings as PricingAwareHolding[]),
 		combinedGainLossBySymbol: deriveUnrealizedGainLossBySymbol(portfolioFixtures.holdings as PricingAwareHolding[]),
+		cashMaturityDecisions: [],
 		syncTelemetryRecords: [],
 		notificationPreferences: createDefaultNotificationPreferenceState(),
 		criticalSyncNotifications: [],
@@ -2173,7 +2378,8 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 					milestoneAlertState: artifacts.milestoneAlertState ?? state.milestoneAlertState,
 					occurredAt: restoredAt.toISOString(),
 					activities: baseActivities,
-					criticalSyncNotifications: baseCriticalNotifications
+					criticalSyncNotifications: baseCriticalNotifications,
+					notificationPreferences: state.notificationPreferences
 				});
 
 				return {
@@ -2213,18 +2419,6 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 
 			const previous = get();
 
-			if (!hasAuthenticatedSession(previous.authSession)) {
-				set({
-					sessionGuardMessage: "Sync request blocked. Sign in with an authenticated session.",
-					isDataStale: true,
-					refreshError: "Sync blocked. Authenticate before requesting refresh or restore.",
-					pricingStatusMessage: "Authentication required for sync operations.",
-					lastUpdatedAt: previous.lastUpdatedAt
-				});
-
-				return;
-			}
-
 			if (previous.isOffline) {
 				set({
 					isDataStale: true,
@@ -2243,7 +2437,13 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 			});
 
 			try {
-				const refreshed = await fetchLatestValuationsFromPricing(previous.holdings, previous.totalValue);
+				const refreshed = await fetchLatestValuationsFromPricing(
+					previous.holdings,
+					previous.totalValue,
+					previous.transactions,
+					previous.sellTransactions,
+					previous.cashMaturityDecisions
+				);
 				const canonicalPerformance = deriveCanonicalPerformanceSummary({
 					holdings: refreshed.holdings as PricingAwareHolding[],
 					realizedGainLoss: previous.realizedGainLoss,
@@ -2264,7 +2464,8 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 						milestoneAlertState: state.milestoneAlertState,
 						occurredAt: refreshedAt,
 						activities: state.activities,
-						criticalSyncNotifications: state.criticalSyncNotifications
+						criticalSyncNotifications: state.criticalSyncNotifications,
+						notificationPreferences: state.notificationPreferences
 					});
 
 					return {
@@ -2287,18 +2488,21 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 					session: previous.authSession,
 					state: nextState
 				});
-			} catch {
+			} catch (error) {
+				const debugMessage = toDebugErrorMessage(error);
+				console.error("Portfolio refresh failed", error);
+
 				set({
 					isRefreshing: false,
 					isDataStale: true,
-					refreshError: "Refresh did not complete. Showing your last known values. Try again in a moment.",
-					pricingStatusMessage: "Pricing refresh did not complete. Showing cached values."
+					refreshError: `Refresh did not complete. ${debugMessage}`,
+					pricingStatusMessage: `Pricing refresh failed. ${debugMessage}`
 				});
 			}
 		},
 		setNotificationPermission: async ({ permission, offlineGuardAcknowledged = false }) => {
 			const currentState = get();
-			const normalizedPermission: NotificationPermissionState = permission;
+			const normalizedPermission = await requestRuntimeNotificationPermission(permission);
 
 			if (!hasAuthenticatedSession(currentState.authSession)) {
 				return {
@@ -2502,7 +2706,9 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 	addBuyTransaction: async (input) => {
 		const symbol = input.symbol.trim().toUpperCase();
 		const normalized = normalizeTransactionValues({
+			symbol,
 			quantity: input.quantity,
+			quantityUnit: input.quantityUnit,
 			investedAmount: input.investedAmount,
 			acquisitionFees: input.acquisitionFees,
 			tradeDate: input.tradeDate
@@ -2515,9 +2721,14 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 			acquisitionFees: normalized.acquisitionFees,
 			tradeDate: normalized.tradeDate
 		});
+		const cashValidationError = getCashDepositValidationError({
+			symbol,
+			cashAnnualInterestRate: input.cashAnnualInterestRate,
+			cashTermMonths: input.cashTermMonths
+		});
 
-		if (validationError) {
-			return { success: false, error: validationError };
+		if (validationError || cashValidationError) {
+			return { success: false, error: validationError ?? cashValidationError ?? "Unable to save the cash deposit." };
 		}
 
 		set({ isLocalActionPending: true });
@@ -2538,10 +2749,13 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 					id: transactionId,
 					symbol,
 					quantity: normalized.quantity,
+					quantityUnit: normalized.quantityUnit,
 					investedAmount: normalized.investedAmount,
 					acquisitionFees: normalized.acquisitionFees,
 					tradeDate: normalized.tradeDate,
 					unitPrice: normalized.unitPrice,
+					cashAnnualInterestRate: symbol === "CASH" ? input.cashAnnualInterestRate : undefined,
+					cashTermMonths: symbol === "CASH" ? input.cashTermMonths : undefined,
 					createdAt: new Date().toISOString(),
 					syncStatus: isPendingSync ? "pending" : "success"
 				}
@@ -2549,7 +2763,8 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 			const portfolioSnapshot = recomputeFromTransactions({
 				startingHoldings: createValuationBaselineHoldings(currentState.holdings),
 				transactions: nextTransactions,
-				sellTransactions: currentState.sellTransactions
+				sellTransactions: currentState.sellTransactions,
+				decisions: currentState.cashMaturityDecisions
 			});
 			const afterPosition = createPositionSnapshot(
 				portfolioSnapshot.holdings.find((holding) => holding.symbol === symbol),
@@ -2577,13 +2792,20 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 				},
 				milestoneAlertState: currentState.milestoneAlertState,
 				occurredAt: now.toISOString(),
+				notificationPreferences: currentState.notificationPreferences,
 				activities: [
 					{
 						id: `activity-${now.getTime()}`,
-						title: isPendingSync ? `Buy queued for ${symbol}` : `Buy recorded for ${symbol}`,
-						detail: isPendingSync
-							? `Saved locally with ${normalized.quantity.toFixed(4)} shares for $${normalized.investedAmount.toFixed(2)}. It will sync after reconnect.`
-							: `Bought ${normalized.quantity.toFixed(4)} shares for $${normalized.investedAmount.toFixed(2)} with $${normalized.acquisitionFees.toFixed(2)} in fees.`,
+						title: symbol === "CASH"
+							? (isPendingSync ? "Cash deposit queued" : "Cash deposit recorded")
+							: (isPendingSync ? `Buy queued for ${symbol}` : `Buy recorded for ${symbol}`),
+						detail: symbol === "CASH"
+							? (isPendingSync
+								? `Saved a bank deposit of ${formatVndAlertValue(normalized.investedAmount)} at ${(input.cashAnnualInterestRate ?? 0).toLocaleString("vi-VN", { minimumFractionDigits: 1, maximumFractionDigits: 2 })}% for ${input.cashTermMonths ?? 0} months. It will sync after reconnect.`
+								: `Deposited ${formatVndAlertValue(normalized.investedAmount)} into bank cash at ${(input.cashAnnualInterestRate ?? 0).toLocaleString("vi-VN", { minimumFractionDigits: 1, maximumFractionDigits: 2 })}% for ${input.cashTermMonths ?? 0} months.`)
+							: (isPendingSync
+								? `Saved locally with ${formatQuantityForDisplay(symbol, normalized.quantity, normalized.quantityUnit)} for ${formatVndAlertValue(normalized.investedAmount)}. It will sync after reconnect.`
+								: `Bought ${formatQuantityForDisplay(symbol, normalized.quantity, normalized.quantityUnit)} for ${formatVndAlertValue(normalized.investedAmount)} with ${formatVndAlertValue(normalized.acquisitionFees)} in fees.`),
 						timestamp: formatRelativeTimestamp(now)
 					},
 					...currentState.activities
@@ -2642,34 +2864,108 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 			});
 
 			const nextState = get();
-			await persistAccountSyncArtifacts({
+			const persistenceWarning = await persistAccountSyncArtifactsSafely({
 				session: nextState.authSession,
-				state: nextState
+				state: nextState,
+				context: "Buy transaction"
 			});
+
+			if (!isPendingSync) {
+				await get().refreshPortfolio();
+			}
 
 			return {
 				success: true,
 				pendingSync: isPendingSync,
-				message: isPendingSync ? "Buy transaction saved locally. Pending sync after reconnect." : "Buy transaction saved and synced."
+				message: persistenceWarning
+					?? (isPendingSync
+						? "Buy transaction saved locally. Live pricing will refresh after reconnect."
+						: "Buy transaction saved. Live pricing refreshed when available.")
 			};
-		} catch {
-			set({ isLocalActionPending: false });
+		} catch (error) {
+			console.error("Buy transaction save failed", error);
 
-			return { success: false, error: "Unable to save transaction right now. Please retry." };
+			try {
+				const fallbackState = get();
+				const isPendingSync = fallbackState.isOffline;
+				const createdAt = new Date().toISOString();
+				const fallbackTransaction: BuyTransactionRecord = {
+					id: `tx-${Date.now()}-fallback`,
+					symbol,
+					quantity: normalized.quantity,
+					quantityUnit: normalized.quantityUnit,
+					investedAmount: normalized.investedAmount,
+					acquisitionFees: normalized.acquisitionFees,
+					tradeDate: normalized.tradeDate,
+					unitPrice: normalized.unitPrice,
+					cashAnnualInterestRate: symbol === "CASH" ? input.cashAnnualInterestRate : undefined,
+					cashTermMonths: symbol === "CASH" ? input.cashTermMonths : undefined,
+					createdAt,
+					syncStatus: isPendingSync ? "pending" : "success"
+				};
+				const nextTransactions = [...fallbackState.transactions, fallbackTransaction];
+
+				set({
+					transactions: nextTransactions,
+					pendingSyncCount: countPendingSyncItems(nextTransactions, fallbackState.sellTransactions, fallbackState.guardedOfflineQueue),
+					activities: [
+						{
+							id: `activity-${Date.now()}-buy-fallback`,
+							title: isPendingSync ? `Buy queued for ${symbol}` : `Buy saved for ${symbol}`,
+							detail: "Saved locally while portfolio totals finish refreshing in the background.",
+							timestamp: formatRelativeTimestamp(new Date(createdAt))
+						},
+						...fallbackState.activities
+					],
+					isLocalActionPending: false,
+					lastUpdatedAt: createdAt,
+					refreshError: null
+				});
+
+				const nextState = get();
+				await persistAccountSyncArtifactsSafely({
+					session: nextState.authSession,
+					state: nextState,
+					context: "Buy transaction fallback"
+				});
+
+				return {
+					success: true,
+					pendingSync: isPendingSync,
+					message: isPendingSync
+						? "Buy transaction saved locally. It will sync after reconnect."
+						: "Buy transaction saved locally. Portfolio totals will refresh shortly."
+				};
+			} catch (fallbackError) {
+				console.error("Buy transaction fallback failed", fallbackError);
+				set({ isLocalActionPending: false });
+				return { success: false, error: "Unable to save transaction right now. Please retry." };
+			}
 		}
 	},
 	addSellTransaction: async (input) => {
 		const symbol = input.symbol.trim().toUpperCase();
+		const currentState = get();
+		const cashWithdrawalPreview = symbol === "CASH"
+			? estimateCashWithdrawal({
+				transactions: currentState.transactions,
+				sellTransactions: currentState.sellTransactions,
+				withdrawalAmount: input.quantity,
+				withdrawalDate: input.tradeDate
+			})
+			: null;
 		const normalized = normalizeSellTransactionValues({
+			symbol,
 			quantity: input.quantity,
-			proceeds: input.proceeds,
+			quantityUnit: input.quantityUnit,
+			proceeds: symbol === "CASH" ? (cashWithdrawalPreview?.payout ?? 0) : input.proceeds,
 			tradeDate: input.tradeDate
 		});
-		const currentState = get();
 		const holding = currentState.holdings.find((item) => item.symbol === symbol);
 		const validationError = getSellTransactionValidationError({
 			symbol,
 			quantity: normalized.quantity,
+			quantityUnit: normalized.quantityUnit,
 			proceeds: normalized.proceeds,
 			tradeDate: normalized.tradeDate,
 			availableQuantity: holding?.shares ?? 0
@@ -2677,6 +2973,13 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 
 		if (validationError) {
 			return { success: false, error: validationError };
+		}
+
+		if (symbol === "CASH" && cashWithdrawalPreview && !cashWithdrawalPreview.isFullyCovered) {
+			return {
+				success: false,
+				error: `You can only withdraw up to ${formatVndAlertValue(cashWithdrawalPreview.principalAvailable)} of bank principal.`
+			};
 		}
 
 		set({ isLocalActionPending: true });
@@ -2702,11 +3005,14 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 				id: transactionId,
 				symbol,
 				quantity: normalized.quantity,
+				quantityUnit: normalized.quantityUnit,
 				proceeds: normalized.proceeds,
 				tradeDate: normalized.tradeDate,
 				unitPrice: normalized.unitPrice,
 				costBasisDisposed,
 				realizedGainLoss,
+				cashEstimatedInterest: symbol === "CASH" ? realizedGainLoss : undefined,
+				cashEarlyWithdrawalApplied: symbol === "CASH" ? (cashWithdrawalPreview?.earlyWithdrawalPrincipal ?? 0) > 0 : undefined,
 				createdAt: new Date().toISOString(),
 				syncStatus: isPendingSync ? "pending" : "success"
 			};
@@ -2714,7 +3020,8 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 			const portfolioSnapshot = recomputeFromTransactions({
 				startingHoldings: createValuationBaselineHoldings(stateBeforeSell.holdings),
 				transactions: stateBeforeSell.transactions,
-				sellTransactions: nextSellTransactions
+				sellTransactions: nextSellTransactions,
+				decisions: stateBeforeSell.cashMaturityDecisions
 			});
 			const afterPosition = createPositionSnapshot(
 				portfolioSnapshot.holdings.find((item) => item.symbol === symbol),
@@ -2741,13 +3048,20 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 				},
 				milestoneAlertState: stateBeforeSell.milestoneAlertState,
 				occurredAt: now.toISOString(),
+				notificationPreferences: stateBeforeSell.notificationPreferences,
 				activities: [
 					{
 						id: `activity-${now.getTime()}`,
-						title: isPendingSync ? `Sell queued for ${symbol}` : `Sell recorded for ${symbol}`,
-						detail: isPendingSync
-							? `Saved locally with ${normalized.quantity.toFixed(4)} shares for $${normalized.proceeds.toFixed(2)}. It will sync after reconnect.`
-							: `Sold ${normalized.quantity.toFixed(4)} shares for $${normalized.proceeds.toFixed(2)} and realized $${realizedGainLoss.toFixed(2)}.`,
+						title: symbol === "CASH"
+							? (isPendingSync ? "Cash withdrawal queued" : "Cash withdrawal recorded")
+							: (isPendingSync ? `Sell queued for ${symbol}` : `Sell recorded for ${symbol}`),
+						detail: symbol === "CASH"
+							? (isPendingSync
+								? `Saved a bank withdrawal of ${formatVndAlertValue(normalized.quantity)} with estimated payout ${formatVndAlertValue(normalized.proceeds)}. It will sync after reconnect.`
+								: `Withdrew ${formatVndAlertValue(normalized.quantity)} from bank cash and estimated ${formatVndAlertValue(realizedGainLoss)} in interest.`)
+							: (isPendingSync
+								? `Saved locally with ${formatQuantityForDisplay(symbol, normalized.quantity, normalized.quantityUnit)} for ${formatVndAlertValue(normalized.proceeds)}. It will sync after reconnect.`
+								: `Sold ${formatQuantityForDisplay(symbol, normalized.quantity, normalized.quantityUnit)} for ${formatVndAlertValue(normalized.proceeds)} and realized ${formatVndAlertValue(realizedGainLoss)}.`),
 						timestamp: formatRelativeTimestamp(now)
 					},
 					...stateBeforeSell.activities
@@ -2806,15 +3120,23 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 			});
 
 			const nextState = get();
-			await persistAccountSyncArtifacts({
+			const persistenceWarning = await persistAccountSyncArtifactsSafely({
 				session: nextState.authSession,
-				state: nextState
+				state: nextState,
+				context: "Sell transaction"
 			});
+
+			if (!isPendingSync) {
+				await get().refreshPortfolio();
+			}
 
 			return {
 				success: true,
 				pendingSync: isPendingSync,
-				message: isPendingSync ? "Sell transaction saved locally. Pending sync after reconnect." : "Sell transaction saved and synced."
+				message: persistenceWarning
+					?? (isPendingSync
+						? "Sell transaction saved locally. Live pricing will refresh after reconnect."
+						: "Sell transaction saved. Live pricing refreshed when available.")
 			};
 		} catch {
 			set({ isLocalActionPending: false });
@@ -2856,7 +3178,9 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 			}
 
 			const normalized = normalizeTransactionValues({
+				symbol: existingTransaction.symbol,
 				quantity: input.quantity,
+				quantityUnit: input.quantityUnit ?? existingTransaction.quantityUnit,
 				investedAmount: input.investedAmount,
 				acquisitionFees: input.acquisitionFees,
 				tradeDate: input.tradeDate
@@ -2869,10 +3193,15 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 				acquisitionFees: normalized.acquisitionFees,
 				tradeDate: normalized.tradeDate
 			});
+			const cashValidationError = getCashDepositValidationError({
+				symbol: existingTransaction.symbol,
+				cashAnnualInterestRate: input.cashAnnualInterestRate ?? existingTransaction.cashAnnualInterestRate,
+				cashTermMonths: input.cashTermMonths ?? existingTransaction.cashTermMonths
+			});
 
-			if (validationError) {
+			if (validationError || cashValidationError) {
 				set({ isLocalActionPending: false });
-				return { success: false, error: validationError };
+				return { success: false, error: validationError ?? cashValidationError ?? "Unable to update the cash deposit." };
 			}
 
 			const beforePosition = createPositionSnapshot(
@@ -2883,10 +3212,17 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 			const updatedTransaction = {
 				...existingTransaction,
 				quantity: normalized.quantity,
+				quantityUnit: normalized.quantityUnit,
 				investedAmount: normalized.investedAmount,
 				acquisitionFees: normalized.acquisitionFees,
 				tradeDate: normalized.tradeDate,
 				unitPrice: normalized.unitPrice,
+				cashAnnualInterestRate: existingTransaction.symbol === "CASH"
+					? input.cashAnnualInterestRate ?? existingTransaction.cashAnnualInterestRate
+					: undefined,
+				cashTermMonths: existingTransaction.symbol === "CASH"
+					? input.cashTermMonths ?? existingTransaction.cashTermMonths
+					: undefined,
 				syncStatus:
 					currentState.isOffline || isTransactionQueued(existingTransaction.syncStatus)
 						? "pending"
@@ -2898,7 +3234,8 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 			const portfolioSnapshot = recomputeFromTransactions({
 				startingHoldings: createValuationBaselineHoldings(currentState.holdings),
 				transactions: nextTransactions,
-				sellTransactions: currentState.sellTransactions
+				sellTransactions: currentState.sellTransactions,
+				decisions: currentState.cashMaturityDecisions
 			});
 			const afterPosition = createPositionSnapshot(
 				portfolioSnapshot.holdings.find((holding) => holding.symbol === updatedTransaction.symbol),
@@ -2963,6 +3300,7 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 				},
 				milestoneAlertState: currentState.milestoneAlertState,
 				occurredAt: now.toISOString(),
+				notificationPreferences: currentState.notificationPreferences,
 				activities: [
 					{
 						id: `activity-${now.getTime()}-${transactionId}`,
@@ -3035,15 +3373,19 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 			});
 
 			const nextState = get();
-			await persistAccountSyncArtifacts({
+			const persistenceWarning = await persistAccountSyncArtifactsSafely({
 				session: nextState.authSession,
-				state: nextState
+				state: nextState,
+				context: "Edit transaction"
 			});
 
 			return {
 				success: true,
 				pendingSync: updatedTransaction.syncStatus === "pending",
-				message: updatedTransaction.syncStatus === "pending" ? "Guarded edit queued locally. Pending sync after reconnect." : "Transaction updated and synced."
+				message: persistenceWarning
+					?? (updatedTransaction.syncStatus === "pending"
+						? "Guarded edit queued locally. Pending sync after reconnect."
+						: "Transaction updated and synced.")
 			};
 		} catch {
 			set({ isLocalActionPending: false });
@@ -3088,7 +3430,8 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 			const portfolioSnapshot = recomputeFromTransactions({
 				startingHoldings: createValuationBaselineHoldings(currentState.holdings),
 				transactions: nextTransactions,
-				sellTransactions: currentState.sellTransactions
+				sellTransactions: currentState.sellTransactions,
+				decisions: currentState.cashMaturityDecisions
 			});
 			const beforePosition = createPositionSnapshot(
 				transaction ? currentState.holdings.find((holding) => holding.symbol === transaction.symbol) : undefined,
@@ -3144,11 +3487,12 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 				},
 				milestoneAlertState: currentState.milestoneAlertState,
 				occurredAt: now.toISOString(),
+				notificationPreferences: currentState.notificationPreferences,
 				activities: [
 					{
 						id: `activity-${now.getTime()}-${normalizedTransactionId}`,
 						title: `Transaction deleted for ${transaction.symbol}`,
-						detail: `Removed ${transaction.quantity.toFixed(4)} shares from recorded buys.`,
+						detail: `Removed ${formatQuantityForDisplay(transaction.symbol, transaction.quantity, transaction.quantityUnit)} from recorded buys.`,
 						timestamp: formatRelativeTimestamp(now)
 					},
 					...currentState.activities
@@ -3206,15 +3550,19 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 			});
 
 			const nextState = get();
-			await persistAccountSyncArtifacts({
+			const persistenceWarning = await persistAccountSyncArtifactsSafely({
 				session: nextState.authSession,
-				state: nextState
+				state: nextState,
+				context: "Delete transaction"
 			});
 
 			return {
 				success: true,
 				pendingSync: currentState.isOffline,
-				message: currentState.isOffline ? "Guarded delete queued locally. Pending sync after reconnect." : "Transaction deleted and synced."
+				message: persistenceWarning
+					?? (currentState.isOffline
+						? "Guarded delete queued locally. Pending sync after reconnect."
+						: "Transaction deleted and synced.")
 			};
 		} catch {
 			set({ isLocalActionPending: false });
@@ -3974,6 +4322,69 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 					state: nextState
 				});
 			})();
+		},
+		setCashMaturityDecision: async ({ lotId, maturityDate, action }) => {
+			const currentState = get();
+			const now = new Date();
+			const nextDecisions = [
+				...currentState.cashMaturityDecisions.filter((item) => !(item.lotId === lotId && item.maturityDate === maturityDate)),
+				{
+					lotId,
+					maturityDate,
+					action,
+					decidedAt: now.toISOString()
+				}
+			];
+			const portfolioSnapshot = recomputeFromTransactions({
+				startingHoldings: createValuationBaselineHoldings(currentState.holdings),
+				transactions: currentState.transactions,
+				sellTransactions: currentState.sellTransactions,
+				decisions: nextDecisions
+			});
+			const realizedTotals = deriveRealizedTotalsFromSellTransactions(currentState.sellTransactions);
+			const canonicalPerformance = deriveCanonicalPerformanceSummary({
+				holdings: portfolioSnapshot.holdings as PricingAwareHolding[],
+				realizedGainLoss: realizedTotals.realizedGainLoss,
+				realizedCostBasis: realizedTotals.realizedCostBasis,
+				realizedGainLossBySymbol: realizedTotals.realizedGainLossBySymbol
+			});
+
+			set({
+				...portfolioSnapshot,
+				...canonicalPerformance,
+				cashMaturityDecisions: nextDecisions,
+				realizedGainLoss: realizedTotals.realizedGainLoss,
+				realizedCostBasis: realizedTotals.realizedCostBasis,
+				realizedGainLossPercent: realizedTotals.realizedGainLossPercent,
+				realizedGainLossBySymbol: realizedTotals.realizedGainLossBySymbol,
+				activities: [
+					{
+						id: `activity-${now.getTime()}-cash-maturity`,
+						title: action === "reinvest" ? "Cash maturity set to reinvest" : "Cash maturity set to withdraw",
+						detail: action === "reinvest"
+							? `Deposit maturing on ${maturityDate} will reinvest automatically.`
+							: `Deposit maturing on ${maturityDate} will be taken out of bank cash.`,
+						timestamp: formatRelativeTimestamp(now)
+					},
+					...currentState.activities
+				],
+				lastUpdatedAt: now.toISOString(),
+				refreshError: null,
+				isDataStale: false
+			});
+
+			const nextState = get();
+			await persistAccountSyncArtifacts({
+				session: nextState.authSession,
+				state: nextState
+			});
+
+			return {
+				success: true,
+				message: action === "reinvest"
+					? "This cash deposit will reinvest at maturity."
+					: "This cash deposit will be taken out at maturity."
+			};
 		}
 	})
 );
@@ -4064,7 +4475,7 @@ function getLatestFailedTelemetryByOperation(records: SyncTelemetryRecord[]) {
 	return latestByOperation;
 }
 
-const NET_WORTH_MILESTONE_THRESHOLDS = [25000, 50000, 100000, 250000, 500000];
+const NET_WORTH_MILESTONE_THRESHOLDS = [100_000_000, 250_000_000, 500_000_000, 1_000_000_000];
 const DRAWDOWN_ALERT_TRIGGER = -5;
 const DRAWDOWN_ALERT_RESET = -3;
 
@@ -4093,29 +4504,30 @@ const milestoneAlertRules: Array<AlertRule<MilestoneAlertSnapshot, MilestoneAler
 		evaluate: ({ previousSnapshot, nextSnapshot, state, occurredAt }) => {
 			const nextTriggeredSignals = { ...state.triggeredSignals };
 			const events: MilestoneAlertEvent[] = [];
-
-			for (const threshold of NET_WORTH_MILESTONE_THRESHOLDS) {
+			const crossedThresholds = NET_WORTH_MILESTONE_THRESHOLDS.filter((threshold) => {
 				const signalKey = `net-worth:${threshold}`;
+				return !nextTriggeredSignals[signalKey] && previousSnapshot.totalValue < threshold && nextSnapshot.totalValue >= threshold;
+			});
 
-				if (nextTriggeredSignals[signalKey]) {
-					continue;
-				}
+			for (const threshold of crossedThresholds) {
+				nextTriggeredSignals[`net-worth:${threshold}`] = occurredAt;
+			}
 
-				if (previousSnapshot.totalValue < threshold && nextSnapshot.totalValue >= threshold) {
-					nextTriggeredSignals[signalKey] = occurredAt;
-					events.push({
-						kind: "milestone-net-worth",
-						message: `Portfolio crossed $${threshold.toLocaleString()} in total value. Current value is $${nextSnapshot.totalValue.toFixed(2)}.`,
-						activityTitle: "Portfolio milestone reached",
-						activityDetail: `Total value crossed $${threshold.toLocaleString()} and is now $${nextSnapshot.totalValue.toFixed(2)}.`,
-						context: {
-							threshold,
-							totalValue: nextSnapshot.totalValue,
-							combinedGainLossPercent: nextSnapshot.combinedGainLossPercent
-						},
-						occurredAt
-					});
-				}
+			const highestCrossedThreshold = crossedThresholds[crossedThresholds.length - 1];
+
+			if (highestCrossedThreshold) {
+				events.push({
+					kind: "milestone-net-worth",
+					message: `Portfolio crossed ${formatVndAlertValue(highestCrossedThreshold, { minimumFractionDigits: 0, maximumFractionDigits: 0 })} in total value. Current value is ${formatVndAlertValue(nextSnapshot.totalValue)}.`,
+					activityTitle: "Portfolio milestone reached",
+					activityDetail: `Total value crossed ${formatVndAlertValue(highestCrossedThreshold, { minimumFractionDigits: 0, maximumFractionDigits: 0 })} and is now ${formatVndAlertValue(nextSnapshot.totalValue)}.`,
+					context: {
+						threshold: highestCrossedThreshold,
+						totalValue: nextSnapshot.totalValue,
+						combinedGainLossPercent: nextSnapshot.combinedGainLossPercent
+					},
+					occurredAt
+				});
 			}
 
 			return {
@@ -4188,7 +4600,8 @@ function evaluateMilestoneAlertEvents({
 	milestoneAlertState,
 	occurredAt,
 	activities,
-	criticalSyncNotifications
+	criticalSyncNotifications,
+	notificationPreferences
 }: {
 	previousSnapshot: MilestoneAlertSnapshot;
 	nextSnapshot: MilestoneAlertSnapshot;
@@ -4196,6 +4609,7 @@ function evaluateMilestoneAlertEvents({
 	occurredAt: string;
 	activities: typeof portfolioFixtures.activities;
 	criticalSyncNotifications: CriticalSyncNotification[];
+	notificationPreferences?: NotificationPreferenceState;
 }) {
 	const evaluationResult = evaluateAlertRules({
 		rules: milestoneAlertRules,
@@ -4221,23 +4635,14 @@ function evaluateMilestoneAlertEvents({
 		timestamp: formatRelativeTimestamp(timestamp)
 	}));
 
-	const nextCriticalNotifications = evaluationResult.events.reduce((existingNotifications, event) => {
-		const notification = createCriticalSyncNotification({
-			kind: event.kind,
-			message: event.message,
-			context: event.context,
-			occurredAt: event.occurredAt
-		});
-
-		return appendCriticalSyncNotification({
-			existing: existingNotifications,
-			notification
-		});
-	}, criticalSyncNotifications);
+	sendMilestoneCelebrationNotification({
+		events: evaluationResult.events,
+		notificationPreferences
+	});
 
 	return {
 		activities: [...newActivities, ...activities],
-		criticalSyncNotifications: nextCriticalNotifications,
+		criticalSyncNotifications,
 		milestoneAlertState: evaluationResult.state
 	};
 }
@@ -4351,6 +4756,72 @@ function applyPendingNotificationPermissionChange({
 	};
 }
 
+async function requestRuntimeNotificationPermission(permission: NotificationPermissionState): Promise<NotificationPermissionState> {
+	if (permission !== "granted" || typeof window === "undefined") {
+		return permission;
+	}
+
+	const NotificationApi = (globalThis as any).Notification;
+
+	if (!NotificationApi) {
+		return permission;
+	}
+
+	if (NotificationApi.permission === "granted") {
+		return "granted";
+	}
+
+	if (typeof NotificationApi.requestPermission !== "function") {
+		return permission;
+	}
+
+	try {
+		const resolvedPermission = await NotificationApi.requestPermission();
+		return resolvedPermission === "granted" || resolvedPermission === "denied" ? resolvedPermission : permission;
+	} catch {
+		return NotificationApi.permission === "granted" ? "granted" : permission;
+	}
+}
+
+function sendMilestoneCelebrationNotification({
+	events,
+	notificationPreferences
+}: {
+	events: MilestoneAlertEvent[];
+	notificationPreferences?: NotificationPreferenceState;
+}) {
+	if (
+		typeof window === "undefined" ||
+		!notificationPreferences ||
+		notificationPreferences.permission !== "granted" ||
+		!notificationPreferences.preferenceEnabled ||
+		!notificationPreferences.channels["sync-digest"]
+	) {
+		return;
+	}
+
+	const celebrationEvent = [...events].reverse().find((event) => event.kind === "milestone-net-worth");
+
+	if (!celebrationEvent) {
+		return;
+	}
+
+	const NotificationApi = (globalThis as any).Notification;
+
+	if (typeof NotificationApi !== "function" || NotificationApi.permission !== "granted") {
+		return;
+	}
+
+	try {
+		new NotificationApi("🎉 Portfolio milestone reached", {
+			body: celebrationEvent.activityDetail,
+			tag: "portfolio-milestone-celebration"
+		});
+	} catch {
+		// Ignore runtime notification failures and keep the activity feed as the source of truth.
+	}
+}
+
 function createCriticalSyncNotification({
 	kind,
 	message,
@@ -4409,6 +4880,30 @@ function createCriticalSyncNotification({
 	};
 }
 
+function normalizeCriticalSyncNotification(notification: CriticalSyncNotification): CriticalSyncNotification {
+	if (notification.kind === "milestone-net-worth") {
+		const threshold = typeof notification.context.threshold === "number" ? notification.context.threshold : null;
+		const totalValue = typeof notification.context.totalValue === "number" ? notification.context.totalValue : null;
+
+		if (threshold !== null && totalValue !== null) {
+			return {
+				...notification,
+				message: `Portfolio crossed ${formatVndAlertValue(threshold, { minimumFractionDigits: 0, maximumFractionDigits: 0 })} in total value. Current value is ${formatVndAlertValue(totalValue)}.`
+			};
+		}
+	}
+
+	return notification;
+}
+
+function sanitizeCriticalSyncNotifications(notifications: CriticalSyncNotification[]) {
+	return notifications
+		.filter((notification) => notification.kind !== "milestone-net-worth" && notification.kind !== "milestone-drawdown")
+		.map((notification) => normalizeCriticalSyncNotification(notification))
+		.sort((left, right) => toTimestamp(right.occurredAt) - toTimestamp(left.occurredAt))
+		.slice(0, 50);
+}
+
 function appendCriticalSyncNotification({
 	existing,
 	notification
@@ -4416,5 +4911,5 @@ function appendCriticalSyncNotification({
 	existing: CriticalSyncNotification[];
 	notification: CriticalSyncNotification;
 }) {
-	return [notification, ...existing].slice(0, 50);
+	return sanitizeCriticalSyncNotifications([notification, ...existing]);
 }

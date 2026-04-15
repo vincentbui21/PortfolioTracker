@@ -1,0 +1,647 @@
+import { useState } from "react";
+import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
+
+import { Screen } from "@/src/components/screen";
+import { GlassCard } from "@/src/components/glass-card";
+import { ActivitySkeleton } from "@/src/components/loading-states";
+import { QuantityUnitSelector } from "@/src/components/quantity-unit-selector";
+import { TrustStrip } from "@/src/components/trust-strip";
+import { usePortfolioStore } from "@/src/state/use-portfolio-store";
+import { breakpoints, colors, radius, spacing, typography } from "@/src/theme/design-tokens";
+import { convertFromBaseQuantity, formatQuantityForDisplay, getDefaultQuantityUnit, getQuantityUnitLabel, type QuantityUnit } from "@/src/data/asset-units";
+
+export default function AuditScreen() {
+  const transactions = usePortfolioStore((state) => state.transactions);
+  const sellTransactions = usePortfolioStore((state) => state.sellTransactions);
+  const auditRecords = usePortfolioStore((state) => state.auditRecords);
+  const isLoading = usePortfolioStore((state) => state.isLoading);
+  const isLocalActionPending = usePortfolioStore((state) => state.isLocalActionPending);
+  const editTransaction = usePortfolioStore((state) => state.editTransaction);
+  const deleteTransaction = usePortfolioStore((state) => state.deleteTransaction);
+  const { width } = useWindowDimensions();
+  const isTablet = width >= breakpoints.tablet;
+  const isExpanded = width >= breakpoints.expanded;
+
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [editingTransactionId, setEditingTransactionId] = useState<string | null>(null);
+  const [buyQuantityUnit, setBuyQuantityUnit] = useState<QuantityUnit>(getDefaultQuantityUnit("DCDS"));
+  const [buyQuantity, setBuyQuantity] = useState("");
+  const [buyInvestedAmount, setBuyInvestedAmount] = useState("");
+  const [buyTradeDate, setBuyTradeDate] = useState("");
+  const [buyAcquisitionFees, setBuyAcquisitionFees] = useState("0");
+
+  function closeEditModal() {
+    setEditingTransactionId(null);
+    setBuyQuantityUnit(getDefaultQuantityUnit("DCDS"));
+    setBuyQuantity("");
+    setBuyInvestedAmount("");
+    setBuyTradeDate("");
+    setBuyAcquisitionFees("0");
+  }
+
+  function startEditingTransaction(transactionId: string) {
+    const transaction = transactions.find((item) => item.id === transactionId);
+
+    if (!transaction) {
+      setFeedback("Transaction no longer exists.");
+      return;
+    }
+
+    setEditingTransactionId(transaction.id);
+    setBuyQuantityUnit(transaction.quantityUnit ?? getDefaultQuantityUnit(transaction.symbol));
+    setBuyQuantity(convertFromBaseQuantity(transaction.symbol, transaction.quantity, transaction.quantityUnit).toFixed(4));
+    setBuyInvestedAmount(formatCurrencyInput(transaction.investedAmount));
+    setBuyTradeDate(transaction.tradeDate);
+    setBuyAcquisitionFees(formatCurrencyInput(transaction.acquisitionFees));
+    setFeedback("Editing buy record.");
+  }
+
+  async function handleDeleteTransaction(transactionId: string) {
+    const result = await deleteTransaction(transactionId);
+    setFeedback(result.success ? result.message : result.error);
+
+    if (result.success && editingTransactionId === transactionId) {
+      closeEditModal();
+    }
+  }
+
+  async function handleSaveTransactionEdits() {
+    if (!editingTransactionId) {
+      return;
+    }
+
+    if (!buyQuantity || !buyInvestedAmount || !buyTradeDate || !buyAcquisitionFees) {
+      setFeedback("Complete all fields before saving changes.");
+      return;
+    }
+
+    const transaction = transactions.find((item) => item.id === editingTransactionId);
+    const result = await editTransaction({
+      transactionId: editingTransactionId,
+      quantity: Number(buyQuantity),
+      quantityUnit: transaction?.symbol === "GOLD" ? buyQuantityUnit : getDefaultQuantityUnit(transaction?.symbol ?? "DCDS"),
+      investedAmount: parseCurrencyInput(buyInvestedAmount),
+      tradeDate: buyTradeDate,
+      acquisitionFees: parseCurrencyInput(buyAcquisitionFees),
+      offlineGuardAcknowledged: false
+    });
+
+    if (!result.success) {
+      setFeedback(result.error);
+      return;
+    }
+
+    setFeedback(result.message);
+    closeEditModal();
+  }
+
+  if (isLoading) {
+    return (
+      <Screen eyebrow="Audit" title="Audit & history" subtitle="A dedicated place for transaction history and valuation changes.">
+        <ActivitySkeleton />
+      </Screen>
+    );
+  }
+
+  return (
+    <Screen
+      eyebrow="Audit"
+      title="Audit & history"
+      subtitle="Review buys, sells, and valuation-relevant changes in one clean place."
+    >
+      <ScrollView contentContainerStyle={[styles.content, isExpanded && styles.contentExpanded]} showsVerticalScrollIndicator={false}>
+        <TrustStrip />
+
+        {feedback ? (
+          <GlassCard style={styles.feedbackCard}>
+            <Text style={styles.feedbackText}>{feedback}</Text>
+          </GlassCard>
+        ) : null}
+
+        <GlassCard style={[styles.card, isTablet && styles.cardTablet]}>
+          <Text style={styles.sectionTitle}>Buy history</Text>
+          {transactions.length === 0 ? (
+            <Text style={styles.emptyText}>No buy transactions recorded yet.</Text>
+          ) : (
+            <View style={styles.list}>
+              {transactions.map((transaction) => {
+                const tone = getSyncTone(transaction.syncStatus);
+
+                return (
+                  <View key={transaction.id} style={styles.row}>
+                    <View style={styles.rowHeader}>
+                      <Text style={styles.rowTitle}>{transaction.symbol} • {transaction.tradeDate}</Text>
+                      <View style={[styles.badge, tone === "positive" ? styles.badgePositive : tone === "warn" ? styles.badgeWarn : styles.badgeNeutral]}>
+                        <Text style={styles.badgeText}>{formatSyncLabel(transaction.syncStatus)}</Text>
+                      </View>
+                    </View>
+                    <Text style={styles.rowDetail}>
+                      {transaction.symbol === "CASH"
+                        ? `Deposit ${formatCurrencyValue(transaction.investedAmount)}${transaction.cashAnnualInterestRate ? ` • Rate ${transaction.cashAnnualInterestRate}%/year` : ""}${transaction.cashTermMonths ? ` • Term ${transaction.cashTermMonths} month${transaction.cashTermMonths === 1 ? "" : "s"}` : ""} • Fees ${formatCurrencyValue(transaction.acquisitionFees)}`
+                        : `Quantity ${formatQuantityForDisplay(transaction.symbol, transaction.quantity, transaction.quantityUnit)} • Invested ${formatCurrencyValue(transaction.investedAmount)} • Fees ${formatCurrencyValue(transaction.acquisitionFees)}`}
+                    </Text>
+                    <View style={styles.rowActions}>
+                      <Pressable
+                        onPress={() => startEditingTransaction(transaction.id)}
+                        style={({ pressed }) => [styles.inlineAction, pressed ? styles.actionPressed : undefined]}
+                        accessibilityRole="button"
+                        accessibilityLabel="Edit buy record"
+                        disabled={isLocalActionPending}
+                      >
+                        <Text style={styles.inlineActionText}>Edit</Text>
+                      </Pressable>
+                      <Pressable
+                        onPress={() => {
+                          void handleDeleteTransaction(transaction.id);
+                        }}
+                        style={({ pressed }) => [styles.inlineDangerAction, pressed ? styles.actionPressed : undefined]}
+                        accessibilityRole="button"
+                        accessibilityLabel="Delete buy record"
+                        disabled={isLocalActionPending}
+                      >
+                        <Text style={styles.inlineDangerActionText}>Delete</Text>
+                      </Pressable>
+                    </View>
+                  </View>
+                );
+              })}
+            </View>
+          )}
+        </GlassCard>
+
+        <GlassCard style={[styles.card, isTablet && styles.cardTablet]}>
+          <Text style={styles.sectionTitle}>Sell history</Text>
+          {sellTransactions.length === 0 ? (
+            <Text style={styles.emptyText}>No sell transactions recorded yet.</Text>
+          ) : (
+            <View style={styles.list}>
+              {sellTransactions.map((transaction) => {
+                const tone = getSyncTone(transaction.syncStatus);
+
+                return (
+                  <View key={transaction.id} style={styles.row}>
+                    <View style={styles.rowHeader}>
+                      <Text style={styles.rowTitle}>{transaction.symbol} • {transaction.tradeDate}</Text>
+                      <View style={[styles.badge, tone === "positive" ? styles.badgePositive : tone === "warn" ? styles.badgeWarn : styles.badgeNeutral]}>
+                        <Text style={styles.badgeText}>{formatSyncLabel(transaction.syncStatus)}</Text>
+                      </View>
+                    </View>
+                    <Text style={styles.rowDetail}>
+                      {transaction.symbol === "CASH"
+                        ? `Withdraw ${formatCurrencyValue(transaction.quantity)} • Payout ${formatCurrencyValue(transaction.proceeds)}${transaction.cashEstimatedInterest ? ` • Interest ${formatCurrencyValue(transaction.cashEstimatedInterest)}` : ""}`
+                        : `Quantity ${formatQuantityForDisplay(transaction.symbol, transaction.quantity, transaction.quantityUnit)} • Proceeds ${formatCurrencyValue(transaction.proceeds)} • Realized ${formatCurrencySigned(transaction.realizedGainLoss)}`}
+                    </Text>
+                  </View>
+                );
+              })}
+            </View>
+          )}
+        </GlassCard>
+
+        <GlassCard style={[styles.card, isTablet && styles.cardTablet]}>
+          <Text style={styles.sectionTitle}>Audit trail</Text>
+          <Text style={styles.intro}>Valuation-relevant changes are listed newest first.</Text>
+          {auditRecords.length === 0 ? (
+            <Text style={styles.emptyText}>No audit records yet.</Text>
+          ) : (
+            <View style={styles.list}>
+              {auditRecords.map((record) => (
+                <View key={record.id} style={styles.auditRow}>
+                  <View style={styles.rowHeader}>
+                    <View style={styles.auditOperationBadge}>
+                      <Text style={styles.auditOperationBadgeText}>{record.operation.toUpperCase()}</Text>
+                    </View>
+                    <Text style={styles.timestamp}>{formatAuditTime(record.timestamp)}</Text>
+                  </View>
+
+                  <Text style={styles.rowTitle}>{record.summary}</Text>
+                  <Text style={styles.rowDetail}>{formatAuditDeltaSummary(record)}</Text>
+
+                  {record.operation === "sell" ? (
+                    <View style={styles.snapshotStack}>
+                      <View style={styles.snapshotBlock}>
+                        <Text style={styles.snapshotLabel}>Pre-sell snapshot</Text>
+                        <Text style={styles.snapshotValue}>{formatPositionSnapshot(record.beforePosition)}</Text>
+                      </View>
+                      <View style={styles.snapshotBlock}>
+                        <Text style={styles.snapshotLabel}>Post-sell snapshot</Text>
+                        <Text style={styles.snapshotValue}>{formatPositionSnapshot(record.afterPosition)}</Text>
+                      </View>
+                    </View>
+                  ) : null}
+                </View>
+              ))}
+            </View>
+          )}
+        </GlassCard>
+      </ScrollView>
+
+      <Modal transparent animationType="fade" visible={Boolean(editingTransactionId)} onRequestClose={closeEditModal}>
+        <View style={styles.modalOverlay}>
+          <GlassCard style={[styles.card, styles.modalCard]}>
+            <Text style={styles.sectionTitle}>Edit buy record</Text>
+            <View style={styles.formGrid}>
+              <QuantityUnitSelector
+                label="Quantity unit"
+                symbol={transactions.find((item) => item.id === editingTransactionId)?.symbol ?? "DCDS"}
+                selectedUnit={buyQuantityUnit}
+                onSelect={setBuyQuantityUnit}
+                disabled={isLocalActionPending}
+              />
+              <View style={styles.formField}>
+                <Text style={styles.fieldLabel}>
+                  {`Quantity (${getQuantityUnitLabel(transactions.find((item) => item.id === editingTransactionId)?.symbol ?? "DCDS", buyQuantityUnit)})`}
+                </Text>
+                <TextInput
+                  value={buyQuantity}
+                  onChangeText={setBuyQuantity}
+                  placeholder="0.0000"
+                  placeholderTextColor={colors.textSubtle}
+                  keyboardType="decimal-pad"
+                  style={styles.formInput}
+                />
+              </View>
+              <View style={styles.formField}>
+                <Text style={styles.fieldLabel}>Invested amount</Text>
+                <TextInput
+                  value={buyInvestedAmount}
+                  onChangeText={(value) => setBuyInvestedAmount(formatCurrencyInput(value))}
+                  placeholder="0"
+                  placeholderTextColor={colors.textSubtle}
+                  keyboardType="decimal-pad"
+                  style={styles.formInput}
+                />
+              </View>
+              <View style={styles.formField}>
+                <Text style={styles.fieldLabel}>Trade date</Text>
+                <TextInput
+                  value={buyTradeDate}
+                  onChangeText={setBuyTradeDate}
+                  placeholder="YYYY-MM-DD"
+                  placeholderTextColor={colors.textSubtle}
+                  style={styles.formInput}
+                />
+              </View>
+              <View style={styles.formField}>
+                <Text style={styles.fieldLabel}>Fees</Text>
+                <TextInput
+                  value={buyAcquisitionFees}
+                  onChangeText={(value) => setBuyAcquisitionFees(formatCurrencyInput(value))}
+                  placeholder="0"
+                  placeholderTextColor={colors.textSubtle}
+                  keyboardType="decimal-pad"
+                  style={styles.formInput}
+                />
+              </View>
+              <View style={styles.modalActions}>
+                <Pressable
+                  onPress={() => {
+                    void handleSaveTransactionEdits();
+                  }}
+                  style={({ pressed }) => [styles.primaryAction, pressed ? styles.actionPressed : undefined]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Save buy record changes"
+                  disabled={isLocalActionPending}
+                >
+                  <Text style={styles.primaryActionText}>Save changes</Text>
+                </Pressable>
+                <Pressable
+                  onPress={closeEditModal}
+                  style={({ pressed }) => [styles.secondaryAction, pressed ? styles.actionPressed : undefined]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Cancel editing"
+                >
+                  <Text style={styles.secondaryActionText}>Cancel</Text>
+                </Pressable>
+              </View>
+            </View>
+          </GlassCard>
+        </View>
+      </Modal>
+    </Screen>
+  );
+}
+
+function formatAuditTime(value: string) {
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) {
+    return "Unknown time";
+  }
+
+  return date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+}
+
+function formatAuditDeltaSummary(record: { summary?: string; deltas: { portfolioValue: number; shares: number; costBasis: number; marketValue: number; proceeds: number; realizedGainLoss: number } }) {
+  const isCashRecord = record.summary?.toUpperCase().includes("CASH") ?? false;
+  const segments = [
+    `Portfolio ${formatCurrencySigned(record.deltas.portfolioValue)}`,
+    isCashRecord ? `Cash ${formatCurrencySigned(record.deltas.shares)}` : `Units ${formatSignedQuantity(record.deltas.shares)}`,
+    `Cost basis ${formatCurrencySigned(record.deltas.costBasis)}`,
+    `Market value ${formatCurrencySigned(record.deltas.marketValue)}`
+  ];
+
+  if (record.deltas.proceeds !== 0) {
+    segments.push(`Proceeds ${formatCurrencySigned(record.deltas.proceeds)}`);
+  }
+
+  if (record.deltas.realizedGainLoss !== 0) {
+    segments.push(`Realized ${formatCurrencySigned(record.deltas.realizedGainLoss)}`);
+  }
+
+  return segments.join(" • ");
+}
+
+function formatPositionSnapshot(snapshot: { shares: number; costBasis: number; price: number; marketValue: number; allocation: number } | null) {
+  if (!snapshot) {
+    return "No position snapshot available.";
+  }
+
+  return `Units ${snapshot.shares.toFixed(4)} • Basis ${formatCurrencyValue(snapshot.costBasis)} • Price ${formatCurrencyValue(snapshot.price)} • Value ${formatCurrencyValue(snapshot.marketValue)} • Allocation ${snapshot.allocation.toFixed(2)}%`;
+}
+
+function formatSignedQuantity(value: number) {
+  const absolute = Math.abs(value);
+  const sign = value >= 0 ? "+" : "-";
+
+  return `${sign}${absolute.toFixed(4)}`;
+}
+
+function formatCurrencyNumber(value: number, options?: { minimumFractionDigits?: number; maximumFractionDigits?: number }) {
+  return value.toLocaleString("vi-VN", {
+    minimumFractionDigits: options?.minimumFractionDigits ?? 0,
+    maximumFractionDigits: options?.maximumFractionDigits ?? 0
+  });
+}
+
+function formatCurrencyValue(value: number, options?: { minimumFractionDigits?: number; maximumFractionDigits?: number }) {
+  return `${formatCurrencyNumber(value, options)} ₫`;
+}
+
+function formatCurrencySigned(value: number) {
+  const sign = value >= 0 ? "+" : "-";
+  return `${sign}${formatCurrencyNumber(Math.abs(value))} ₫`;
+}
+
+function parseCurrencyInput(value: string) {
+  const sanitized = value.replace(/[^\d.]/g, "");
+
+  if (!sanitized) {
+    return 0;
+  }
+
+  const [wholePart = "0", fractionalPart] = sanitized.split(".");
+  const normalized = fractionalPart !== undefined ? `${wholePart}.${fractionalPart.slice(0, 2)}` : wholePart;
+  const parsed = Number(normalized);
+
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function formatCurrencyInput(value: string | number) {
+  const normalizedValue = typeof value === "number" ? value.toFixed(2).replace(/\.00$/, "") : value;
+  const sanitized = normalizedValue.replace(/[^\d.]/g, "");
+
+  if (!sanitized) {
+    return "";
+  }
+
+  const [wholePartRaw = "0", fractionalPart] = sanitized.split(".");
+  const wholePart = wholePartRaw.replace(/^0+(?=\d)/, "") || "0";
+  const formattedWholePart = wholePart.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+
+  return fractionalPart !== undefined ? `${formattedWholePart}.${fractionalPart.slice(0, 2)}` : formattedWholePart;
+}
+
+function getSyncTone(syncStatus?: "synced" | "pending" | "syncing" | "success" | "failed") {
+  switch (syncStatus) {
+    case "synced":
+    case "success":
+      return "positive";
+    case "pending":
+    case "syncing":
+      return "warn";
+    case "failed":
+      return "negative";
+    default:
+      return "neutral";
+  }
+}
+
+function formatSyncLabel(syncStatus?: "synced" | "pending" | "syncing" | "success" | "failed") {
+  switch (syncStatus) {
+    case "synced":
+      return "Synced";
+    case "pending":
+      return "Pending";
+    case "syncing":
+      return "Syncing";
+    case "success":
+      return "Done";
+    case "failed":
+      return "Failed";
+    default:
+      return "Saved";
+  }
+}
+
+const styles = StyleSheet.create({
+  content: {
+    gap: spacing.md,
+    paddingBottom: spacing.xxl
+  },
+  contentExpanded: {
+    paddingBottom: spacing.xxxl
+  },
+  card: {
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg
+  },
+  cardTablet: {
+    padding: spacing.xl
+  },
+  feedbackCard: {
+    backgroundColor: colors.surfaceElevated
+  },
+  feedbackText: {
+    color: colors.text,
+    ...typography.body
+  },
+  sectionTitle: {
+    color: colors.text,
+    marginBottom: spacing.sm,
+    ...typography.section
+  },
+  intro: {
+    color: colors.textMuted,
+    marginBottom: spacing.md,
+    ...typography.body
+  },
+  emptyText: {
+    color: colors.textMuted,
+    ...typography.body
+  },
+  list: {
+    gap: spacing.md
+  },
+  row: {
+    gap: spacing.xs,
+    paddingBottom: spacing.sm,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.divider
+  },
+  auditRow: {
+    gap: spacing.sm,
+    paddingBottom: spacing.md,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.divider
+  },
+  rowHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: spacing.sm
+  },
+  rowTitle: {
+    flex: 1,
+    color: colors.text,
+    ...typography.bodyStrong
+  },
+  rowDetail: {
+    color: colors.textMuted,
+    ...typography.body
+  },
+  rowActions: {
+    flexDirection: "row",
+    gap: spacing.sm,
+    marginTop: spacing.xs
+  },
+  inlineAction: {
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.primaryAction,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs
+  },
+  inlineActionText: {
+    color: colors.primaryAction,
+    ...typography.label
+  },
+  inlineDangerAction: {
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.danger,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs
+  },
+  inlineDangerActionText: {
+    color: colors.danger,
+    ...typography.label
+  },
+  actionPressed: {
+    opacity: 0.8
+  },
+  badge: {
+    borderRadius: radius.pill,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.xs
+  },
+  badgePositive: {
+    backgroundColor: "rgba(132, 244, 140, 0.18)"
+  },
+  badgeWarn: {
+    backgroundColor: "rgba(242, 212, 107, 0.18)"
+  },
+  badgeNeutral: {
+    backgroundColor: "rgba(103, 212, 255, 0.14)"
+  },
+  badgeText: {
+    color: colors.text,
+    ...typography.label
+  },
+  auditOperationBadge: {
+    backgroundColor: "rgba(200, 255, 46, 0.18)",
+    borderRadius: radius.pill,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.xs
+  },
+  auditOperationBadgeText: {
+    color: colors.primaryAction,
+    ...typography.label
+  },
+  timestamp: {
+    color: colors.textMuted,
+    ...typography.valueSmall
+  },
+  snapshotStack: {
+    gap: spacing.sm
+  },
+  snapshotBlock: {
+    backgroundColor: colors.surfaceElevated,
+    borderRadius: radius.md,
+    padding: spacing.md,
+    gap: spacing.xs
+  },
+  snapshotLabel: {
+    color: colors.textSubtle,
+    ...typography.label
+  },
+  snapshotValue: {
+    color: colors.textMuted,
+    ...typography.body
+  },
+  modalOverlay: {
+    flex: 1,
+    justifyContent: "center",
+    padding: spacing.xl,
+    backgroundColor: "rgba(0, 8, 24, 0.72)"
+  },
+  modalCard: {
+    gap: spacing.md
+  },
+  formGrid: {
+    gap: spacing.md
+  },
+  formField: {
+    gap: spacing.xs
+  },
+  fieldLabel: {
+    color: colors.text,
+    ...typography.label
+  },
+  formInput: {
+    borderWidth: 1,
+    borderColor: colors.divider,
+    borderRadius: radius.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.md,
+    color: colors.text,
+    backgroundColor: colors.surfaceElevated,
+    ...typography.body
+  },
+  modalActions: {
+    flexDirection: "row",
+    gap: spacing.sm,
+    justifyContent: "flex-end"
+  },
+  primaryAction: {
+    backgroundColor: colors.primaryAction,
+    borderRadius: radius.pill,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.sm
+  },
+  primaryActionText: {
+    color: colors.primaryActionText,
+    ...typography.label
+  },
+  secondaryAction: {
+    borderWidth: 1,
+    borderColor: colors.divider,
+    borderRadius: radius.pill,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.sm
+  },
+  secondaryActionText: {
+    color: colors.text,
+    ...typography.label
+  }
+});
