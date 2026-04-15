@@ -13,7 +13,9 @@ import {
 } from "@/src/data/portfolio-fixtures";
 import {
 	appendGoogleDriveChangeLog,
+	readGoogleDriveBackup,
 	writeGoogleDriveSnapshotArtifact,
+	type GoogleDriveStoredBackup,
 	type SyncBackupSnapshotArtifact
 } from "@/src/data/remote/google-drive-backup";
 import {
@@ -108,6 +110,13 @@ type SyncDispatchProgressState = {
 	message: string;
 	occurredAt: string;
 	errorCode?: string;
+};
+
+type RestoreIntegrityReport = {
+	passed: boolean;
+	issues: string[];
+	recomputedPendingSyncCount: number;
+	auditRecordsValidated: number;
 };
 
 function normalizeAccountId(value: string) {
@@ -608,6 +617,105 @@ function buildPersistedAccountSnapshot(state: Record<string, any>): PersistedAcc
 		refreshError: state.refreshError,
 		syncProgressStates: state.syncProgressStates
 	}, state.selectedAssetClass);
+}
+
+function buildRestoreSnapshotFromGoogleDriveBackup({
+	backup,
+	selectedAssetClass
+}: {
+	backup: GoogleDriveStoredBackup;
+	selectedAssetClass: typeof portfolioFixtures.selectedAssetClass;
+}) {
+	const backupData = backup.snapshot.data as Partial<PersistedAccountSnapshot>;
+
+	return normalizePersistedAccountSnapshot(
+		{
+			...backupData,
+			portfolioName: backupData.portfolioName ?? backup.snapshot.portfolioName,
+			lastUpdatedAt: backupData.lastUpdatedAt ?? backup.snapshot.lastUpdatedAt ?? backup.updatedAt,
+			pendingSyncCount: backupData.pendingSyncCount ?? backup.snapshot.pendingSyncCount
+		},
+		selectedAssetClass
+	);
+}
+
+function verifyRestoreSnapshotIntegrity(snapshot: PersistedAccountSnapshot): RestoreIntegrityReport {
+	const issues: string[] = [];
+
+	const recomputedPendingSyncCount = countPendingSyncItems(
+		snapshot.transactions,
+		snapshot.sellTransactions,
+		snapshot.guardedOfflineQueue
+	);
+
+	if (snapshot.pendingSyncCount !== recomputedPendingSyncCount) {
+		issues.push(
+			`Pending sync count mismatch: expected ${recomputedPendingSyncCount}, received ${snapshot.pendingSyncCount}.`
+		);
+	}
+
+	const seenAuditIds = new Set<string>();
+	const sortedAuditRecords = [...snapshot.auditRecords].sort(
+		(left, right) => new Date(left.timestamp).getTime() - new Date(right.timestamp).getTime()
+	);
+	const seenTransactionAuditOperations = new Map<string, Set<string>>();
+
+	for (const record of sortedAuditRecords) {
+		if (seenAuditIds.has(record.id)) {
+			issues.push(`Duplicate audit record id detected: ${record.id}.`);
+			continue;
+		}
+
+		seenAuditIds.add(record.id);
+
+		if (Number.isNaN(new Date(record.timestamp).getTime())) {
+			issues.push(`Audit record ${record.id} has an invalid timestamp.`);
+		}
+
+		const operations = seenTransactionAuditOperations.get(record.transactionId) ?? new Set<string>();
+		if (operations.size === 0 && record.operation !== "buy" && record.operation !== "sell") {
+			issues.push(
+				`Audit continuity broken for transaction ${record.transactionId}: first operation must be buy or sell.`
+			);
+		}
+		operations.add(record.operation);
+		seenTransactionAuditOperations.set(record.transactionId, operations);
+	}
+
+	return {
+		passed: issues.length === 0,
+		issues,
+		recomputedPendingSyncCount,
+		auditRecordsValidated: sortedAuditRecords.length
+	};
+}
+
+function verifyGoogleDriveBackupMetadata({
+	backup,
+	snapshot
+}: {
+	backup: GoogleDriveStoredBackup;
+	snapshot: PersistedAccountSnapshot;
+}) {
+	const issues: string[] = [];
+
+	if (backup.snapshot.transactionsCount !== snapshot.transactions.length) {
+		issues.push("Google Drive transactions count metadata does not match restored snapshot.");
+	}
+
+	if (backup.snapshot.sellTransactionsCount !== snapshot.sellTransactions.length) {
+		issues.push("Google Drive sell transactions count metadata does not match restored snapshot.");
+	}
+
+	if (backup.snapshot.guardedQueueCount !== snapshot.guardedOfflineQueue.length) {
+		issues.push("Google Drive guarded queue count metadata does not match restored snapshot.");
+	}
+
+	if (backup.snapshot.auditRecordsCount !== snapshot.auditRecords.length) {
+		issues.push("Google Drive audit records count metadata does not match restored snapshot.");
+	}
+
+	return issues;
 }
 
 function buildGoogleDriveSnapshotArtifact({
@@ -1550,9 +1658,22 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 				return { success: false, message: "Restore blocked without authenticated session." };
 			}
 
-			const artifacts = await loadPersistedAccountSnapshot(currentState.authSession.accountId);
+			const localArtifacts = await loadPersistedAccountSnapshot(currentState.authSession.accountId);
+			const googleDriveBackup = localArtifacts
+				? null
+				: await readGoogleDriveBackup({
+					accountId: currentState.authSession.accountId
+				});
+			const artifacts = localArtifacts
+				? localArtifacts
+				: googleDriveBackup
+					? buildRestoreSnapshotFromGoogleDriveBackup({
+						backup: googleDriveBackup,
+						selectedAssetClass: currentState.selectedAssetClass
+					})
+					: null;
 
-			if (!artifacts) {
+			if (!artifacts || !hasAuthenticatedSession(currentState.authSession)) {
 				set({
 					sessionGuardMessage: null,
 					refreshError: `No saved sync artifacts found for ${currentState.authSession.accountId}.`
@@ -1560,23 +1681,44 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 				return { success: false, message: "No account-scoped sync artifacts were found." };
 			}
 
+			const integrity = verifyRestoreSnapshotIntegrity(artifacts);
+			const metadataIssues = googleDriveBackup
+				? verifyGoogleDriveBackupMetadata({
+					backup: googleDriveBackup,
+					snapshot: artifacts
+				})
+				: [];
+			const integrityIssues = [...integrity.issues, ...metadataIssues];
+
+			if (integrityIssues.length > 0) {
+				set({
+					sessionGuardMessage: null,
+					refreshError: `Restore verification failed for ${currentState.authSession.accountId}: ${integrityIssues[0]}`
+				});
+				return {
+					success: false,
+					message: `Restore verification failed: ${integrityIssues.join(" ")}`
+				};
+			}
+
 			const restoredAt = new Date();
+			const restoreSource = localArtifacts ? "device storage" : "Google Drive backup";
 
 			set((state) => ({
 				...artifacts,
 				transactions: artifacts.transactions,
 				sellTransactions: artifacts.sellTransactions,
 				guardedOfflineQueue: artifacts.guardedOfflineQueue,
-				pendingSyncCount: artifacts.pendingSyncCount,
+				pendingSyncCount: integrity.recomputedPendingSyncCount,
 				lastUpdatedAt: artifacts.lastUpdatedAt,
-				isDataStale: artifacts.pendingSyncCount > 0,
+				isDataStale: integrity.recomputedPendingSyncCount > 0,
 				sessionGuardMessage: null,
 				refreshError: null,
 				activities: [
 					{
 						id: `activity-${restoredAt.getTime()}-sync-restore`,
-						title: "Account sync artifacts restored",
-						detail: `Restored queued sync artifacts for ${currentState.authSession?.accountId}.`,
+						title: "Device restore verified and completed",
+						detail: `Restored holdings, history, and ${integrity.auditRecordsValidated} audit entries for ${currentState.authSession?.accountId} from ${restoreSource}.`,
 						timestamp: formatRelativeTimestamp(restoredAt)
 					},
 					...state.activities
@@ -1589,7 +1731,10 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 				state: refreshedState
 			});
 
-			return { success: true, message: `Restored sync artifacts for ${currentState.authSession.accountId}.` };
+			return {
+				success: true,
+				message: `Restore completed with integrity verification for ${currentState.authSession.accountId}.`
+			};
 		},
 		refreshPortfolio: async () => {
 			if (get().isRefreshing) {
