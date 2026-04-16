@@ -3,7 +3,8 @@ import { GlassCard } from "@/src/components/glass-card";
 import { HoldingsSkeleton } from "@/src/components/loading-states";
 import { MoneyText } from "@/src/components/money-text";
 import { TrustStrip } from "@/src/components/trust-strip";
-import { formatQuantityForDisplay } from "@/src/data/asset-units";
+import { FeedbackModal } from "@/src/components/feedback-modal";
+import { formatQuantityForDisplay, type QuantityUnit } from "@/src/data/asset-units";
 import { deriveCashPosition } from "@/src/data/cash-interest";
 import { usePortfolioStore } from "@/src/state/use-portfolio-store";
 import { colors, radius, spacing, touchTargets, typography } from "@/src/theme/design-tokens";
@@ -68,6 +69,8 @@ export default function HoldingsScreen() {
   const lastUpdatedAt = usePortfolioStore((state) => state.lastUpdatedAt);
   const [selectedInterval, setSelectedInterval] = useState<ChartInterval>("YTD");
   const [selectedCashLine, setSelectedCashLine] = useState<ReturnType<typeof deriveCashPosition>["maturitySchedule"][number] | null>(null);
+  const [goldDisplayUnit, setGoldDisplayUnit] = useState<QuantityUnit>("luong");
+  const [isGoldUnitModalVisible, setIsGoldUnitModalVisible] = useState(false);
   const { width } = useWindowDimensions();
   const isTablet = width >= breakpoints.tablet;
   const isExpanded = width >= breakpoints.expanded;
@@ -194,7 +197,7 @@ export default function HoldingsScreen() {
           const quantityMetricLabel = isCashHolding ? "Balance" : "Quantity";
           const quantityMetricValue = isCashHolding
             ? formatCurrencyValue(cashPositionSummary.currentValue)
-            : formatQuantityForDisplay(holding.symbol, holding.shares);
+            : formatQuantityForDisplay(holding.symbol, holding.shares, holding.symbol === "GOLD" ? goldDisplayUnit : undefined);
           const cashTimeValue = cashPositionSummary.nextMaturityDate
             ? formatDisplayDate(cashPositionSummary.nextMaturityDate)
             : "No active term";
@@ -263,7 +266,13 @@ export default function HoldingsScreen() {
                   <View style={styles.metricsStack}>
                     <Metric label={latestPriceLabel} value={latestPriceValue} tone="default" featured />
                     <View style={[styles.metricsRow, isTablet && styles.metricsRowTablet]}>
-                      <Metric label={quantityMetricLabel} value={quantityMetricValue} compact />
+                      <Metric
+                        label={quantityMetricLabel}
+                        value={quantityMetricValue}
+                        compact
+                        onPress={holding.symbol === "GOLD" ? () => setIsGoldUnitModalVisible(true) : undefined}
+                        accessibilityHint={holding.symbol === "GOLD" ? "Opens a unit picker for Phân, Chỉ, or Lượng." : undefined}
+                      />
                       <Metric label="Value" value={formatCurrencyValue(marketValue)} tone="default" compact />
                     </View>
                   </View>
@@ -273,6 +282,52 @@ export default function HoldingsScreen() {
           );
         })}
       </ScrollView>
+
+      <FeedbackModal
+        visible={isGoldUnitModalVisible}
+        title="Gold display unit"
+        message="Choose how you want the gold quantity to appear in the quantity box."
+        guidance={`Current view: ${goldDisplayUnit === "phan" ? "Phân" : goldDisplayUnit === "chi" ? "Chỉ" : "Lượng / cây"}`}
+        actionLabel="Close"
+        onClose={() => setIsGoldUnitModalVisible(false)}
+      />
+
+      {isGoldUnitModalVisible ? (
+        <View style={styles.goldUnitPickerFloating} pointerEvents="box-none">
+          <GlassCard style={styles.goldUnitPickerCard}>
+            <Text style={styles.detailTitle}>View gold quantity in</Text>
+            <View style={styles.goldUnitPickerRow}>
+              {([
+                { value: "phan", label: "Phân" },
+                { value: "chi", label: "Chỉ" },
+                { value: "luong", label: "Lượng" }
+              ] as Array<{ value: QuantityUnit; label: string }>).map((option) => {
+                const selected = goldDisplayUnit === option.value;
+
+                return (
+                  <Pressable
+                    key={option.value}
+                    onPress={() => {
+                      setGoldDisplayUnit(option.value);
+                      setIsGoldUnitModalVisible(false);
+                    }}
+                    style={({ pressed }) => [
+                      styles.goldUnitOption,
+                      selected ? styles.goldUnitOptionSelected : undefined,
+                      pressed ? styles.intervalTabPressed : undefined
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                    accessibilityLabel={`Show gold quantity in ${option.label}`}
+                  >
+                    <Text style={[styles.goldUnitOptionText, selected ? styles.goldUnitOptionTextSelected : undefined]}>{option.label}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </GlassCard>
+        </View>
+      ) : null}
 
       <Modal transparent animationType="fade" visible={Boolean(selectedCashLine)} onRequestClose={() => setSelectedCashLine(null)}>
         <View style={styles.detailOverlay}>
@@ -409,7 +464,8 @@ function Metric({
   tone = "default",
   compact = false,
   featured = false,
-  onPress
+  onPress,
+  accessibilityHint
 }: {
   label: string;
   value: string;
@@ -417,6 +473,7 @@ function Metric({
   compact?: boolean;
   featured?: boolean;
   onPress?: () => void;
+  accessibilityHint?: string;
 }) {
   const content = (
     <>
@@ -429,7 +486,7 @@ function Metric({
         adjustsFontSizeToFit
         minimumFontScale={0.75}
       >
-        {value}
+        {renderMetricValue(value)}
       </MoneyText>
     </>
   );
@@ -438,9 +495,16 @@ function Metric({
     return (
       <Pressable
         onPress={onPress}
-        style={({ pressed }) => [styles.metric, compact && styles.metricCompact, featured && styles.metricFeatured, pressed ? styles.intervalTabPressed : undefined]}
+        style={({ pressed }) => [
+          styles.metric,
+          compact && styles.metricCompact,
+          featured && styles.metricFeatured,
+          styles.metricInteractive,
+          pressed ? styles.intervalTabPressed : undefined
+        ]}
         accessibilityRole="button"
         accessibilityLabel={`${label} ${value}`}
+        accessibilityHint={accessibilityHint}
       >
         {content}
       </Pressable>
@@ -473,6 +537,24 @@ function getCycleStartDate(maturityDate: string, termMonths: number) {
 
   date.setMonth(date.getMonth() - Math.max(0, Math.floor(termMonths)));
   return date.toISOString().slice(0, 10);
+}
+
+function renderMetricValue(value: string) {
+  const match = value.match(/^(.*?)(\s₫)(.*)?$/);
+
+  if (!match) {
+    return value;
+  }
+
+  const [, amount, currency, trailing] = match;
+
+  return (
+    <>
+      {amount}
+      <Text style={styles.metricCurrency}>{currency}</Text>
+      {trailing ?? ""}
+    </>
+  );
 }
 
 function normalizeHoldingPriceForDisplay(symbol: string, value: number) {
@@ -925,6 +1007,10 @@ const styles = StyleSheet.create({
   metricCompact: {
     minWidth: 0
   },
+  metricInteractive: {
+    borderWidth: 1,
+    borderColor: colors.gain
+  },
   metricLabel: {
     color: colors.textMuted,
     marginBottom: spacing.xs,
@@ -934,11 +1020,50 @@ const styles = StyleSheet.create({
     color: colors.text,
     ...typography.valueSmall
   },
+  metricCurrency: {
+    color: colors.textMuted
+  },
   metricValueFeatured: {
     flexShrink: 1
   },
   metricValueCompact: {
     flexShrink: 1
+  },
+  goldUnitPickerFloating: {
+    position: "absolute",
+    left: spacing.lg,
+    right: spacing.lg,
+    bottom: spacing.xl
+  },
+  goldUnitPickerCard: {
+    gap: spacing.md,
+    borderColor: colors.primaryAction
+  },
+  goldUnitPickerRow: {
+    flexDirection: "row",
+    gap: spacing.sm,
+    flexWrap: "wrap"
+  },
+  goldUnitOption: {
+    minHeight: touchTargets.comfortable,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.divider,
+    backgroundColor: colors.surfaceMuted,
+    paddingHorizontal: spacing.md,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  goldUnitOptionSelected: {
+    borderColor: colors.primaryAction,
+    backgroundColor: colors.primaryAction
+  },
+  goldUnitOptionText: {
+    color: colors.text,
+    ...typography.label
+  },
+  goldUnitOptionTextSelected: {
+    color: colors.primaryActionText
   },
   detailOverlay: {
     flex: 1,
