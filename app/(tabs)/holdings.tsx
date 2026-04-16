@@ -168,7 +168,8 @@ export default function HoldingsScreen() {
 
         {holdings.map((holding) => {
           const isCashHolding = holding.symbol === "CASH";
-          const marketValue = isCashHolding ? cashPositionSummary.currentValue : holding.shares * holding.price;
+          const normalizedUnitPrice = isCashHolding ? holding.price : normalizeHoldingPriceForDisplay(holding.symbol, holding.price);
+          const marketValue = isCashHolding ? cashPositionSummary.currentValue : holding.shares * normalizedUnitPrice;
           const pricingStatusLabel = getPricingStatusLabel(holding.pricingStatus);
           const pricingBadgeTone = getPricingBadgeTone(holding.pricingStatus);
           const pricingNoteText = holding.symbol === "GOLD"
@@ -178,9 +179,9 @@ export default function HoldingsScreen() {
             && (holding.symbol === "GOLD" || holding.pricingStatus === "delayed" || holding.pricingStatus === "unavailable");
           const history = historicalSeriesBySymbol[holding.symbol] ?? [];
           const latestPriceLabel = holding.symbol === "DCDS" ? "NAV" : holding.symbol === "GOLD" ? "DOJI bid" : "Price";
-          const latestPriceValue = holding.price > 0
+          const latestPriceValue = normalizedUnitPrice > 0
             ? formatCurrencyValue(
-                holding.price,
+                normalizedUnitPrice,
                 holding.symbol === "GOLD"
                   ? { minimumFractionDigits: 0, maximumFractionDigits: 0 }
                   : undefined
@@ -474,6 +475,20 @@ function getCycleStartDate(maturityDate: string, termMonths: number) {
   return date.toISOString().slice(0, 10);
 }
 
+function normalizeHoldingPriceForDisplay(symbol: string, value: number) {
+  if (!Number.isFinite(value)) {
+    return 0;
+  }
+
+  const normalizedSymbol = symbol.trim().toUpperCase();
+
+  if (normalizedSymbol === "VN100" && value > 0 && value < 1000) {
+    return value * 1000;
+  }
+
+  return value;
+}
+
 function formatCurrencyValue(value: number, options?: { minimumFractionDigits?: number; maximumFractionDigits?: number }) {
   return `${value.toLocaleString("vi-VN", {
     minimumFractionDigits: options?.minimumFractionDigits ?? 0,
@@ -567,7 +582,8 @@ function buildHistoricalSeriesBySymbol(
         const trendOffset = trendDirection * meta.trendScale * (progress - 1);
         const waveOffset = Math.sin(progress * Math.PI * 3 + seed) * meta.waveScale * waveDirection;
         const multiplier = holding.symbol === "CASH" ? 1 : Math.max(0.72, 1 + trendOffset + waveOffset);
-        const value = Math.max(0, holding.price * multiplier);
+        const displayPrice = normalizeHoldingPriceForDisplay(holding.symbol, holding.price);
+        const value = Math.max(0, displayPrice * multiplier);
 
       points.push(value);
     }

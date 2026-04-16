@@ -46,6 +46,16 @@ function roundQuantity(value: number) {
   return Number(value.toFixed(4));
 }
 
+function getDisplayPrecision(symbol: string) {
+  const normalizedSymbol = symbol.trim().toUpperCase();
+
+  if (normalizedSymbol === "CASH") {
+    return 0;
+  }
+
+  return 2;
+}
+
 export function getQuantityUnitOptions(symbol: string): QuantityUnitOption[] {
   const normalizedSymbol = symbol.trim().toUpperCase();
 
@@ -123,5 +133,5 @@ export function formatQuantityForDisplay(symbol: string, quantity: number, quant
   }
 
   const displayQuantity = convertFromBaseQuantity(symbol, quantity, quantityUnit);
-  return `${displayQuantity.toFixed(4)} ${getQuantityUnitLabel(symbol, quantityUnit)}`;
+  return `${displayQuantity.toFixed(getDisplayPrecision(symbol))} ${getQuantityUnitLabel(symbol, quantityUnit)}`;
 }
