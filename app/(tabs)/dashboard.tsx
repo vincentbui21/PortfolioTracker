@@ -894,7 +894,14 @@ export default function DashboardScreen() {
               </ScrollView>
 
               <Animated.View style={getContextTransitionStyle(assetContextMotion)}>
-                <View style={styles.assetSelectedBlock} accessibilityRole="summary" accessibilityLabel={selectedAssetClassSummary.key === "cash" ? `${selectedAssetClassSummary.label} value ${formatCurrencyValue(selectedAssetClassSummary.value)}. Estimated upcoming profit ${formatCurrencyValue(cashPositionSummary.estimatedProfit)}.` : `${selectedAssetClassSummary.label} value ${formatCurrencyValue(selectedAssetClassSummary.value)}. Profit or loss ${selectedAssetClassSummary.gainLoss >= 0 ? "gain" : "loss"} ${formatCurrencyValue(Math.abs(selectedAssetClassSummary.gainLoss))}.`} accessibilityHint={Platform.OS === "web" ? undefined : "Selected asset-class summary for value and profit context."}>
+                <View
+                  style={styles.assetSelectedBlock}
+                  accessibilityRole="summary"
+                  accessibilityLabel={selectedAssetClassSummary.key === "cash"
+                    ? `${selectedAssetClassSummary.label} value ${formatCurrencyValue(cashPositionSummary.currentValue)}. Profit or loss ${selectedAssetClassSummary.gainLoss >= 0 ? "gain" : "loss"} ${formatCurrencyValue(Math.abs(selectedAssetClassSummary.gainLoss))}, ${formatPercentSigned(getAssetSummaryGainLossPercent(selectedAssetClassSummary))}. Estimated upcoming profit ${formatCurrencyValue(cashPositionSummary.estimatedProfit)}.`
+                    : `${selectedAssetClassSummary.label} value ${formatCurrencyValue(selectedAssetClassSummary.value)}. Profit or loss ${selectedAssetClassSummary.gainLoss >= 0 ? "gain" : "loss"} ${formatCurrencyValue(Math.abs(selectedAssetClassSummary.gainLoss))}, ${formatPercentSigned(getAssetSummaryGainLossPercent(selectedAssetClassSummary))}.`}
+                  accessibilityHint={Platform.OS === "web" ? undefined : "Selected asset-class summary for value and profit context."}
+                >
                   <View>
                     <Text style={styles.assetSelectedLabel}>{selectedAssetClassSummary.label}</Text>
                     <Text style={styles.assetSelectedHint}>Allocation context {selectedAssetClassSummary.allocation.toFixed(1)}%</Text>
@@ -904,16 +911,47 @@ export default function DashboardScreen() {
                     <View style={styles.assetMetric}>
                       <Text style={styles.assetMetricLabel}>Asset value</Text>
                       <MoneyText
-                        variant="medium"
+                        variant="large"
                         style={styles.assetMetricValue}
                         numberOfLines={1}
                         adjustsFontSizeToFit
-                        minimumFontScale={0.8}
+                        minimumFontScale={0.68}
                       >
                         {formatCurrencyNumber(selectedAssetClassSummary.key === "cash" ? cashPositionSummary.currentValue : selectedAssetClassSummary.value)}
                         <Text style={styles.assetMetricCurrency}> ₫</Text>
                       </MoneyText>
                     </View>
+
+                    <View style={styles.assetMetric}>
+                      <Text style={styles.assetMetricLabel}>Asset P/L</Text>
+                      <View style={styles.assetMetricTrendRow}>
+                        <Text style={selectedAssetClassSummary.gainLoss >= 0 ? styles.assetMetricTrendUp : styles.assetMetricTrendDown}>
+                          {selectedAssetClassSummary.gainLoss >= 0 ? "↑" : "↓"}
+                        </Text>
+                        <MoneyText
+                          variant="medium"
+                          tone={selectedAssetClassSummary.gainLoss >= 0 ? "gain" : "loss"}
+                          style={styles.assetMetricValueCompact}
+                          numberOfLines={1}
+                          adjustsFontSizeToFit
+                          minimumFontScale={0.8}
+                        >
+                          {formatCurrencyNumber(Math.abs(selectedAssetClassSummary.gainLoss))}
+                          <Text style={styles.assetMetricCurrency}> ₫</Text>
+                        </MoneyText>
+                        <View
+                          style={[
+                            styles.assetMetricPercentBadge,
+                            selectedAssetClassSummary.gainLoss >= 0 ? styles.assetMetricPercentBadgeGain : styles.assetMetricPercentBadgeLoss
+                          ]}
+                        >
+                          <MoneyText tone={selectedAssetClassSummary.gainLoss >= 0 ? "gain" : "loss"} variant="small" style={styles.assetMetricPercentText}>
+                            {formatPercentSigned(getAssetSummaryGainLossPercent(selectedAssetClassSummary))}
+                          </MoneyText>
+                        </View>
+                      </View>
+                    </View>
+
                     {selectedAssetClassSummary.key === "cash" ? (
                       <View style={styles.assetMetric}>
                         <Text style={styles.assetMetricLabel}>Estimated profit</Text>
@@ -948,27 +986,7 @@ export default function DashboardScreen() {
                           )}
                         </View>
                       </View>
-                    ) : (
-                      <View style={styles.assetMetric}>
-                        <Text style={styles.assetMetricLabel}>Asset P/L</Text>
-                        <View style={styles.assetMetricTrendRow}>
-                          <Text style={selectedAssetClassSummary.gainLoss >= 0 ? styles.assetMetricTrendUp : styles.assetMetricTrendDown}>
-                            {selectedAssetClassSummary.gainLoss >= 0 ? "↑" : "↓"}
-                          </Text>
-                          <MoneyText
-                            variant="medium"
-                            tone={selectedAssetClassSummary.gainLoss >= 0 ? "gain" : "loss"}
-                            style={styles.assetMetricValue}
-                            numberOfLines={1}
-                            adjustsFontSizeToFit
-                            minimumFontScale={0.8}
-                          >
-                            {formatCurrencyNumber(Math.abs(selectedAssetClassSummary.gainLoss))}
-                            <Text style={styles.assetMetricCurrency}> ₫</Text>
-                          </MoneyText>
-                        </View>
-                      </View>
-                    )}
+                    ) : null}
                   </View>
                 </View>
               </Animated.View>
@@ -1579,6 +1597,16 @@ function formatPercentSigned(value: number) {
   const sign = value >= 0 ? "+" : "-";
 
   return `${sign}${absolute.toFixed(2)}%`;
+}
+
+function getAssetSummaryGainLossPercent(summary: { value: number; gainLoss: number }) {
+  const estimatedCostBasis = summary.value - summary.gainLoss;
+
+  if (estimatedCostBasis <= 0) {
+    return 0;
+  }
+
+  return (summary.gainLoss / estimatedCostBasis) * 100;
 }
 
 function formatTrendLabel(value: number) {
@@ -2243,16 +2271,19 @@ const styles = StyleSheet.create({
     borderRadius: radius.pill
   },
   investedLabel: {
-    color: colors.text,
-    ...typography.section
+    color: colors.textMuted,
+    ...typography.label
   },
   investedAmount: {
     color: colors.text,
-    ...typography.valueMedium
+    fontSize: 22,
+    lineHeight: 28,
+    fontWeight: "800",
+    ...typography.numeric
   },
   investedAmountCurrency: {
     color: colors.textMuted,
-    ...typography.valueSmall
+    ...typography.label
   },
   transitionStatus: {
     marginTop: spacing.sm,
@@ -2433,13 +2464,13 @@ const styles = StyleSheet.create({
     gap: spacing.md
   },
   assetSelectedLabel: {
-    color: colors.text,
-    ...typography.section
+    color: colors.textMuted,
+    ...typography.eyebrow
   },
   assetSelectedHint: {
     color: colors.textMuted,
     marginTop: spacing.xs,
-    ...typography.body
+    ...typography.caption
   },
   assetSelectedMetrics: {
     gap: spacing.md
@@ -2453,10 +2484,17 @@ const styles = StyleSheet.create({
   assetMetricLabel: {
     color: colors.textMuted,
     marginBottom: spacing.xs,
-    ...typography.label
+    ...typography.caption
   },
   assetMetricValue: {
     color: colors.text,
+    flexShrink: 1,
+    fontSize: 28,
+    lineHeight: 34,
+    fontWeight: "800",
+    ...typography.numeric
+  },
+  assetMetricValueCompact: {
     flexShrink: 1,
     ...typography.valueMedium
   },
@@ -2467,7 +2505,8 @@ const styles = StyleSheet.create({
   assetMetricTrendRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: spacing.sm
+    gap: spacing.sm,
+    flexWrap: "wrap"
   },
   assetMetricTrendUp: {
     color: colors.gainText,
@@ -2476,6 +2515,25 @@ const styles = StyleSheet.create({
   assetMetricTrendDown: {
     color: colors.lossText,
     ...typography.valueMedium
+  },
+  assetMetricPercentBadge: {
+    minHeight: touchTargets.minimum,
+    borderRadius: radius.pill,
+    paddingHorizontal: spacing.md,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  assetMetricPercentBadgeGain: {
+    backgroundColor: colors.gainSurface,
+    borderColor: colors.gain
+  },
+  assetMetricPercentBadgeLoss: {
+    backgroundColor: "rgba(255, 107, 122, 0.12)",
+    borderColor: colors.loss
+  },
+  assetMetricPercentText: {
+    fontWeight: "800"
   },
   cashScheduleList: {
     gap: spacing.sm

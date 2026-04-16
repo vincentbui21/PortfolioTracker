@@ -740,6 +740,132 @@
                                                        "Changes are committed with a descriptive message"
                                                    ],
                             "priority":  69
+                        },
+                        {
+                            "id":  "US-070",
+                            "title":  "Phase 1: Expand Home Asset PL Context and Visual Emphasis",
+                            "description":  "Enhance the home dashboard so each asset summary shows both absolute profit or loss and percentage gain or loss while improving hierarchy so the total asset prices are more visually dominant than their labels.",
+                            "acceptanceCriteria":  [
+                                                       "Each home asset summary shows profit or loss as both a currency amount and a percentage side by side",
+                                                       "Funds Gold ETFs and Cash cards visually emphasize the numeric value more strongly than the label through size weight or spacing adjustments",
+                                                       "The updated hierarchy keeps the screen readable and consistent across Android devices"
+                                                   ],
+                            "priority":  70
+                        },
+                        {
+                            "id":  "US-071",
+                            "title":  "Git Commit: Expand Home Asset PL Context and Visual Emphasis",
+                            "description":  "Stage all changes and commit to git with message: \u0027feat: add asset pl percentage and stronger value emphasis on home\u0027",
+                            "acceptanceCriteria":  [
+                                                       "All changes are staged",
+                                                       "Changes are committed with a descriptive message"
+                                                   ],
+                            "priority":  71
+                        },
+                        {
+                            "id":  "US-072",
+                            "title":  "Phase 2: Replace Default System Alerts with Branded Portfolio Modals",
+                            "description":  "Replace Android default popup alerts with custom in-app modal components for buy sell refresh and other confirmation states, and clearly communicate Google Sheets sync behavior after transaction completion.",
+                            "acceptanceCriteria":  [
+                                                       "Buy and sell completion uses a custom branded modal instead of the default Android alert dialog",
+                                                       "Other default system popup flows in the app are replaced with the same custom modal pattern where appropriate",
+                                                       "Successful buy and sell confirmation explicitly tells the user the transaction has been synced or queued to sync to Google Sheets"
+                                                   ],
+                            "priority":  72
+                        },
+                        {
+                            "id":  "US-073",
+                            "title":  "Git Commit: Replace Default System Alerts with Branded Portfolio Modals",
+                            "description":  "Stage all changes and commit to git with message: \u0027feat: replace default alerts with branded portfolio modals\u0027",
+                            "acceptanceCriteria":  [
+                                                       "All changes are staged",
+                                                       "Changes are committed with a descriptive message"
+                                                   ],
+                            "priority":  73
+                        },
+                        {
+                            "id":  "US-074",
+                            "title":  "Phase 3: Normalize Asset Quantity and Price Formatting in Holdings",
+                            "description":  "Standardize holdings page formatting so quantities and prices show clean precision rules for DCDS Gold VN100 and other tracked assets.",
+                            "acceptanceCriteria":  [
+                                                       "DCDS quantity is formatted to two decimal places such as 1402.18 instead of padded trailing zeroes",
+                                                       "Gold quantity remains readable with unit context while avoiding excessive decimal precision in the default display",
+                                                       "VN100 quantity is formatted to two decimal places and VN100 price displays full thousands grouping such as 19.000₫ when applicable"
+                                                   ],
+                            "priority":  74
+                        },
+                        {
+                            "id":  "US-075",
+                            "title":  "Git Commit: Normalize Asset Quantity and Price Formatting in Holdings",
+                            "description":  "Stage all changes and commit to git with message: \u0027feat: normalize holdings quantity and price precision formatting\u0027",
+                            "acceptanceCriteria":  [
+                                                       "All changes are staged",
+                                                       "Changes are committed with a descriptive message"
+                                                   ],
+                            "priority":  75
+                        },
+                        {
+                            "id":  "US-076",
+                            "title":  "Phase 3: Add Clickable Gold Unit Selector and Holdings Affordance Polish",
+                            "description":  "Make the gold quantity box interactive so users can switch between Phân Chỉ and Lượng using a custom modal, while improving clickable affordances and muted currency icon styling across the assets view.",
+                            "acceptanceCriteria":  [
+                                                       "Tapping the gold quantity box opens a custom modal asking whether to view the amount in Phân Chỉ or Lượng",
+                                                       "The chosen unit updates the displayed gold quantity consistently without altering the stored base value",
+                                                       "Currency icons use a grey visual treatment and clickable estimated return boxes in the Cash section use a green border or equivalent cue to signal interactivity"
+                                                   ],
+                            "priority":  76
+                        },
+                        {
+                            "id":  "US-077",
+                            "title":  "Git Commit: Add Clickable Gold Unit Selector and Holdings Affordance Polish",
+                            "description":  "Stage all changes and commit to git with message: \u0027feat: add gold unit picker and clickable affordance polish\u0027",
+                            "acceptanceCriteria":  [
+                                                       "All changes are staged",
+                                                       "Changes are committed with a descriptive message"
+                                                   ],
+                            "priority":  77
+                        },
+                        {
+                            "id":  "US-078",
+                            "title":  "Phase 3: Show Asset Value Timestamps After Refresh",
+                            "description":  "Expose the effective valuation date for refreshed market values so each asset section clearly shows when its displayed price or NAV was last updated.",
+                            "acceptanceCriteria":  [
+                                                       "After refresh each supported asset section shows a human-readable value time such as Gold value time and DCDS value time beneath the relevant NAV or price line",
+                                                       "Trust and delay messaging continues to show live or delayed state while also surfacing the valuation date",
+                                                       "Timestamp formatting is consistent and easy to scan across the home and assets experience"
+                                                   ],
+                            "priority":  78
+                        },
+                        {
+                            "id":  "US-079",
+                            "title":  "Git Commit: Show Asset Value Timestamps After Refresh",
+                            "description":  "Stage all changes and commit to git with message: \u0027feat: add per asset valuation timestamps after refresh\u0027",
+                            "acceptanceCriteria":  [
+                                                       "All changes are staged",
+                                                       "Changes are committed with a descriptive message"
+                                                   ],
+                            "priority":  79
+                        },
+                        {
+                            "id":  "US-080",
+                            "title":  "Phase 1: Slow and Smooth Motion Enhancements for Home and Assets",
+                            "description":  "Increase the amount and quality of motion on the home and assets pages with smoother slide-in entrances and slower paced value count-up behavior that remains easy to read.",
+                            "acceptanceCriteria":  [
+                                                       "Home and assets page sections reveal with a smooth slightly slower slide-in animation on appear",
+                                                       "Total asset number count-up animation runs more slowly than the current implementation while preserving responsiveness",
+                                                       "Added motion feels polished and premium and still respects reduced-motion accessibility handling"
+                                                   ],
+                            "priority":  80
+                        },
+                        {
+                            "id":  "US-081",
+                            "title":  "Git Commit: Slow and Smooth Motion Enhancements for Home and Assets",
+                            "description":  "Stage all changes and commit to git with message: \u0027feat: add smoother motion and slower total asset count up\u0027",
+                            "acceptanceCriteria":  [
+                                                       "All changes are staged",
+                                                       "Changes are committed with a descriptive message"
+                                                   ],
+                            "priority":  81
                         }
                     ]
 }
