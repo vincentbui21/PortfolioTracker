@@ -8,11 +8,12 @@ import { formatQuantityForDisplay, type QuantityUnit } from "@/src/data/asset-un
 import { deriveCashPosition } from "@/src/data/cash-interest";
 import { usePortfolioStore } from "@/src/state/use-portfolio-store";
 import { colors, radius, spacing, touchTargets, typography } from "@/src/theme/design-tokens";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions, type ImageStyle, type TextStyle, type ViewStyle } from "react-native";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ActivityIndicator, Animated, Easing, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions, type ImageStyle, type TextStyle, type ViewStyle } from "react-native";
 import Svg, { Polyline } from "react-native-svg";
 
 import { breakpoints } from "@/src/theme/design-tokens";
+import { useReducedMotion } from "@/src/hooks/use-reduced-motion";
 
 type ChartInterval = "YTD" | "1Y" | "3Y" | "5Y" | "10Y";
 
@@ -72,6 +73,7 @@ export default function HoldingsScreen() {
   const [goldDisplayUnit, setGoldDisplayUnit] = useState<QuantityUnit>("luong");
   const [isGoldUnitModalVisible, setIsGoldUnitModalVisible] = useState(false);
   const { width } = useWindowDimensions();
+  const isReducedMotionEnabled = useReducedMotion();
   const isTablet = width >= breakpoints.tablet;
   const isExpanded = width >= breakpoints.expanded;
   const hasAttemptedAutoRefresh = useRef(false);
@@ -119,13 +121,18 @@ export default function HoldingsScreen() {
       showHeader={false}
     >
       <ScrollView contentContainerStyle={[styles.content, isExpanded && styles.contentExpanded]} showsVerticalScrollIndicator={false}>
-        <TrustStrip />
-        <View style={styles.pageHeader}>
-          <Text style={styles.pageEyebrow}>Holdings</Text>
-          <Text style={styles.pageTitle}>Positions</Text>
-          <Text style={styles.pageSubtitle}>A starter view for tracking allocations, cost basis, and live valuation.</Text>
-        </View>
-        <GlassCard style={styles.intervalCard} accessible accessibilityRole="tablist" accessibilityLabel="Chart interval selector" accessibilityHint="Choose a historical window for asset value and allocation drift.">
+        <AnimatedSection trigger={`trust-${holdings.length}`} isReducedMotionEnabled={isReducedMotionEnabled}>
+          <TrustStrip />
+        </AnimatedSection>
+        <AnimatedSection trigger={`header-${holdings.length}-${selectedInterval}`} delayMs={60} isReducedMotionEnabled={isReducedMotionEnabled}>
+          <View style={styles.pageHeader}>
+            <Text style={styles.pageEyebrow}>Holdings</Text>
+            <Text style={styles.pageTitle}>Positions</Text>
+            <Text style={styles.pageSubtitle}>A starter view for tracking allocations, cost basis, and live valuation.</Text>
+          </View>
+        </AnimatedSection>
+        <AnimatedSection trigger={`interval-${selectedInterval}`} delayMs={110} isReducedMotionEnabled={isReducedMotionEnabled}>
+          <GlassCard style={styles.intervalCard} accessible accessibilityRole="tablist" accessibilityLabel="Chart interval selector" accessibilityHint="Choose a historical window for asset value and allocation drift.">
           <View style={styles.intervalHeaderRow}>
             <Text style={styles.intervalTitle}>Historical interval</Text>
             <Pressable
@@ -137,7 +144,7 @@ export default function HoldingsScreen() {
               style={({ pressed }) => [
                 styles.refreshButton,
                 isRefreshing ? styles.refreshButtonDisabled : undefined,
-                pressed ? styles.intervalTabPressed : undefined
+                pressed && !isReducedMotionEnabled ? styles.intervalTabPressed : undefined
               ]}
               disabled={isRefreshing}
             >
@@ -159,7 +166,7 @@ export default function HoldingsScreen() {
                   accessibilityRole="tab"
                   accessibilityState={{ selected }}
                   accessibilityLabel={`${INTERVAL_META[interval].label} interval`}
-                  style={({ pressed }) => [styles.intervalTab, selected && styles.intervalTabSelected, pressed && styles.intervalTabPressed]}
+                  style={({ pressed }) => [styles.intervalTab, selected && styles.intervalTabSelected, pressed && !isReducedMotionEnabled ? styles.intervalTabPressed : undefined]}
                 >
                   <Text style={[styles.intervalTabText, selected && styles.intervalTabTextSelected]}>{INTERVAL_META[interval].label}</Text>
                 </Pressable>
@@ -167,9 +174,11 @@ export default function HoldingsScreen() {
             })}
           </View>
           <Text style={[styles.refreshStatus, refreshError ? styles.refreshStatusError : undefined]}>{refreshStatusText}</Text>
+          {isReducedMotionEnabled ? <Text style={styles.refreshStatus}>Reduced-motion mode keeps section updates instant and stable.</Text> : null}
         </GlassCard>
+        </AnimatedSection>
 
-        {holdings.map((holding) => {
+        {holdings.map((holding, index) => {
           const isCashHolding = holding.symbol === "CASH";
           const normalizedUnitPrice = isCashHolding ? holding.price : normalizeHoldingPriceForDisplay(holding.symbol, holding.price);
           const marketValue = isCashHolding ? cashPositionSummary.currentValue : holding.shares * normalizedUnitPrice;
@@ -207,16 +216,22 @@ export default function HoldingsScreen() {
           );
 
           return (
-            <GlassCard
+            <AnimatedSection
               key={holding.symbol}
-              style={[styles.card, isTablet && styles.cardTablet]}
-              accessible
-              accessibilityRole="summary"
-              accessibilityLabel={isCashHolding
-                ? `${holding.symbol} ${holding.name}. Allocation ${holding.allocation.toFixed(1)} percent. Total ${formatCurrencyValue(cashPositionSummary.currentValue)}. Estimated return ${formatCurrencyValue(cashPositionSummary.estimatedProfit)}. ${valueTimeLabel}. ${cashPositionSummary.nextMaturityDate ? `Next maturity ${formatDisplayDate(cashPositionSummary.nextMaturityDate)}.` : "No active term."}`
-                : `${holding.symbol} ${holding.name}. ${pricingStatusLabel} ${holding.symbol === "DCDS" ? "daily NAV" : "pricing"}. Allocation ${holding.allocation.toFixed(1)} percent. ${latestPriceLabel} ${latestPriceValue}. ${valueTimeLabel}. Position value ${formatCurrencyValue(marketValue)}.${periodChangePercent === null ? " Historical change unavailable." : ` ${selectedInterval} change ${formatPercentSigned(periodChangePercent)}.`}`}
-              accessibilityHint="Holding summary card with pricing and simplified position metrics."
+              trigger={`${holding.symbol}-${selectedInterval}-${Math.round(marketValue)}`}
+              delayMs={Math.min(160 + index * 55, 380)}
+              durationMs={560}
+              isReducedMotionEnabled={isReducedMotionEnabled}
             >
+              <GlassCard
+                style={[styles.card, isTablet && styles.cardTablet]}
+                accessible
+                accessibilityRole="summary"
+                accessibilityLabel={isCashHolding
+                  ? `${holding.symbol} ${holding.name}. Allocation ${holding.allocation.toFixed(1)} percent. Total ${formatCurrencyValue(cashPositionSummary.currentValue)}. Estimated return ${formatCurrencyValue(cashPositionSummary.estimatedProfit)}. ${valueTimeLabel}. ${cashPositionSummary.nextMaturityDate ? `Next maturity ${formatDisplayDate(cashPositionSummary.nextMaturityDate)}.` : "No active term."}`
+                  : `${holding.symbol} ${holding.name}. ${pricingStatusLabel} ${holding.symbol === "DCDS" ? "daily NAV" : "pricing"}. Allocation ${holding.allocation.toFixed(1)} percent. ${latestPriceLabel} ${latestPriceValue}. ${valueTimeLabel}. Position value ${formatCurrencyValue(marketValue)}.${periodChangePercent === null ? " Historical change unavailable." : ` ${selectedInterval} change ${formatPercentSigned(periodChangePercent)}.`}`}
+                accessibilityHint="Holding summary card with pricing and simplified position metrics."
+              >
               <View style={styles.cardHeader}>
                 <View>
                   <Text style={styles.symbol}>{holding.symbol}</Text>
@@ -283,6 +298,7 @@ export default function HoldingsScreen() {
                 </>
               )}
             </GlassCard>
+            </AnimatedSection>
           );
         })}
       </ScrollView>
@@ -318,7 +334,7 @@ export default function HoldingsScreen() {
                     style={({ pressed }) => [
                       styles.goldUnitOption,
                       selected ? styles.goldUnitOptionSelected : undefined,
-                      pressed ? styles.intervalTabPressed : undefined
+                      pressed && !isReducedMotionEnabled ? styles.intervalTabPressed : undefined
                     ]}
                     accessibilityRole="button"
                     accessibilityState={{ selected }}
@@ -361,7 +377,7 @@ export default function HoldingsScreen() {
                 </View>
               </View>
             ) : null}
-            <Pressable onPress={() => setSelectedCashLine(null)} style={({ pressed }) => [styles.detailCloseButton, pressed ? styles.intervalTabPressed : undefined]}>
+            <Pressable onPress={() => setSelectedCashLine(null)} style={({ pressed }) => [styles.detailCloseButton, pressed && !isReducedMotionEnabled ? styles.intervalTabPressed : undefined]}>
               <Text style={styles.detailCloseButtonText}>Close</Text>
             </Pressable>
           </GlassCard>
@@ -369,6 +385,71 @@ export default function HoldingsScreen() {
       </Modal>
     </Screen>
   );
+}
+
+function AnimatedSection({
+  children,
+  trigger,
+  delayMs = 0,
+  durationMs = 520,
+  isReducedMotionEnabled
+}: {
+  children: ReactNode;
+  trigger: string | number;
+  delayMs?: number;
+  durationMs?: number;
+  isReducedMotionEnabled: boolean;
+}) {
+  const progress = useSettleMotion(trigger, isReducedMotionEnabled, {
+    delayMs,
+    durationMs,
+    fromValue: 0
+  });
+
+  return <Animated.View style={getSectionRevealStyle(progress)}>{children}</Animated.View>;
+}
+
+function useSettleMotion(
+  trigger: string | number,
+  isReducedMotionEnabled: boolean,
+  options?: {
+    delayMs?: number;
+    durationMs?: number;
+    fromValue?: number;
+  }
+) {
+  const progress = useMemo(() => new Animated.Value(1), []);
+  const delayMs = options?.delayMs ?? 0;
+  const durationMs = options?.durationMs ?? 420;
+  const fromValue = options?.fromValue ?? 0;
+
+  useEffect(() => {
+    if (isReducedMotionEnabled) {
+      progress.setValue(1);
+      return;
+    }
+
+    progress.setValue(fromValue);
+    Animated.timing(progress, {
+      toValue: 1,
+      duration: durationMs,
+      delay: delayMs,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: Platform.OS !== "web"
+    }).start();
+  }, [delayMs, durationMs, fromValue, isReducedMotionEnabled, progress, trigger]);
+
+  return progress;
+}
+
+function getSectionRevealStyle(progress: Animated.Value) {
+  return {
+    opacity: progress.interpolate({ inputRange: [0, 1], outputRange: [0, 1] }),
+    transform: [
+      { translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [18, 0] }) },
+      { scale: progress.interpolate({ inputRange: [0, 1], outputRange: [0.985, 1] }) }
+    ]
+  };
 }
 
 function HistoricalValueChart({ points, interval }: { points: HistoryPoint[]; interval: ChartInterval }) {

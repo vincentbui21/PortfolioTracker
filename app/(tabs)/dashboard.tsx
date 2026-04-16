@@ -666,32 +666,48 @@ export default function DashboardScreen() {
       <View style={styles.rootGrid}>
         <View style={[styles.primaryColumn, isExpanded && styles.primaryColumnExpanded]}>
           <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-            <TrustStrip />
+            <AnimatedSection trigger={`trust-${holdingsCount}`} isReducedMotionEnabled={isReducedMotionEnabled}>
+              <TrustStrip />
+            </AnimatedSection>
             {nextCashActionLine ? (
-              <GlassCard style={styles.cashMaturityNoticeCard} accessible accessibilityRole="alert" accessibilityLabel={`Cash deposit maturity reminder for ${formatDisplayDate(nextCashActionLine.maturityDate)}.`}>
-                <Text style={styles.cashMaturityNoticeTitle}>Cash maturity reminder</Text>
-                <Text style={styles.cashMaturityNoticeBody}>
-                  {actionableCashLines.length > 1
-                    ? `${actionableCashLines.length} cash deposits are mature or will mature within the next 7 days. Tap each profit box below to choose reinvest or take money out separately.`
-                    : nextCashActionLine.status === "matured"
-                      ? `A bank deposit matured on ${formatDisplayDate(nextCashActionLine.maturityDate)}. Tap its profit box below to choose reinvest or take money out.`
-                      : `A bank deposit will mature on ${formatDisplayDate(nextCashActionLine.maturityDate)} within the next 7 days. Tap its profit box below to choose reinvest or take money out.`}
-                </Text>
-              </GlassCard>
+              <AnimatedSection
+                trigger={`cash-notice-${actionableCashLines.length}-${nextCashActionLine.maturityDate}`}
+                delayMs={40}
+                isReducedMotionEnabled={isReducedMotionEnabled}
+              >
+                <GlassCard style={styles.cashMaturityNoticeCard} accessible accessibilityRole="alert" accessibilityLabel={`Cash deposit maturity reminder for ${formatDisplayDate(nextCashActionLine.maturityDate)}.`}>
+                  <Text style={styles.cashMaturityNoticeTitle}>Cash maturity reminder</Text>
+                  <Text style={styles.cashMaturityNoticeBody}>
+                    {actionableCashLines.length > 1
+                      ? `${actionableCashLines.length} cash deposits are mature or will mature within the next 7 days. Tap each profit box below to choose reinvest or take money out separately.`
+                      : nextCashActionLine.status === "matured"
+                        ? `A bank deposit matured on ${formatDisplayDate(nextCashActionLine.maturityDate)}. Tap its profit box below to choose reinvest or take money out.`
+                        : `A bank deposit will mature on ${formatDisplayDate(nextCashActionLine.maturityDate)} within the next 7 days. Tap its profit box below to choose reinvest or take money out.`}
+                  </Text>
+                </GlassCard>
+              </AnimatedSection>
             ) : null}
-            <View style={styles.pageHeader}>
-              <Text style={styles.pageEyebrow}>Portfolio overview</Text>
-              <Text style={styles.pageTitle}>{portfolioName}</Text>
-              <Text style={styles.pageSubtitle}>Baseline tabs scaffold with a ready state layer and Android build config.</Text>
-            </View>
+            <AnimatedSection trigger={`header-${portfolioName}-${holdingsCount}`} delayMs={60} isReducedMotionEnabled={isReducedMotionEnabled}>
+              <View style={styles.pageHeader}>
+                <Text style={styles.pageEyebrow}>Portfolio overview</Text>
+                <Text style={styles.pageTitle}>{portfolioName}</Text>
+                <Text style={styles.pageSubtitle}>Baseline tabs scaffold with a ready state layer and Android build config.</Text>
+              </View>
+            </AnimatedSection>
 
-            <GlassCard
-              style={styles.heroCard}
-              accessible
-              accessibilityRole="summary"
-              accessibilityLabel={`Total asset value ${formatCurrencyValue(totalValue, { minimumFractionDigits: 0, maximumFractionDigits: 0 })}. Portfolio ${combinedGainLoss >= 0 ? "profit" : "loss"} ${formatCurrencyValue(Math.abs(combinedGainLoss))} with ${Math.abs(combinedGainLossPercent).toFixed(2)} percent change.`}
-              accessibilityHint="Primary valuation card with the latest portfolio total and daily change."
+            <AnimatedSection
+              trigger={`hero-${Math.round(totalValue)}-${Math.round(combinedGainLoss)}`}
+              delayMs={110}
+              durationMs={640}
+              isReducedMotionEnabled={isReducedMotionEnabled}
             >
+              <GlassCard
+                style={styles.heroCard}
+                accessible
+                accessibilityRole="summary"
+                accessibilityLabel={`Total asset value ${formatCurrencyValue(totalValue, { minimumFractionDigits: 0, maximumFractionDigits: 0 })}. Portfolio ${combinedGainLoss >= 0 ? "profit" : "loss"} ${formatCurrencyValue(Math.abs(combinedGainLoss))} with ${Math.abs(combinedGainLossPercent).toFixed(2)} percent change.`}
+                accessibilityHint="Primary valuation card with the latest portfolio total and daily change."
+              >
               <Text style={styles.heroLabel}>Total asset</Text>
               <CountUpMoneyText value={totalValue} variant="large" isReducedMotionEnabled={isReducedMotionEnabled} style={styles.heroValue} />
 
@@ -786,6 +802,7 @@ export default function DashboardScreen() {
                 </Text>
               ) : null}
             </GlassCard>
+            </AnimatedSection>
 
             <FeedbackModal
               visible={Boolean(refreshBlockDialog)}
@@ -866,13 +883,18 @@ export default function DashboardScreen() {
               </View>
             </Modal>
 
-            <GlassCard
-              accessible
-              accessibilityRole="tablist"
-              accessibilityLabel="Asset class tabs"
-              accessibilityHint="Switch between portfolio asset-class summaries without losing the selected state."
-              style={styles.assetTabsCard}
+            <AnimatedSection
+              trigger={`asset-tabs-${selectedAssetClass}-${holdingsCount}`}
+              delayMs={150}
+              isReducedMotionEnabled={isReducedMotionEnabled}
             >
+              <GlassCard
+                accessible
+                accessibilityRole="tablist"
+                accessibilityLabel="Asset class tabs"
+                accessibilityHint="Switch between portfolio asset-class summaries without losing the selected state."
+                style={styles.assetTabsCard}
+              >
               <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
@@ -991,12 +1013,15 @@ export default function DashboardScreen() {
 
               {isReducedMotionEnabled ? <Text style={styles.motionFallbackNote}>Reduced-motion mode: asset-tab context switches use instant updates and explicit labels.</Text> : null}
             </GlassCard>
+            </AnimatedSection>
 
-            <View style={[styles.summaryRow, isTablet && styles.summaryRowTablet]}>
-              <SummaryCard label="Holdings" value={`${holdingsCount}`} numeric accessibilityHint="Count of tracked holdings in the portfolio." />
-              <SummaryCard label="Tracked risk" value="Moderate" accessibilityHint="Current portfolio risk posture."
-              />
-            </View>
+            <AnimatedSection trigger={`summary-${holdingsCount}`} delayMs={200} isReducedMotionEnabled={isReducedMotionEnabled}>
+              <View style={[styles.summaryRow, isTablet && styles.summaryRowTablet]}>
+                <SummaryCard label="Holdings" value={`${holdingsCount}`} numeric accessibilityHint="Count of tracked holdings in the portfolio." />
+                <SummaryCard label="Tracked risk" value="Moderate" accessibilityHint="Current portfolio risk posture."
+                />
+              </View>
+            </AnimatedSection>
 
 
             {syncWarningMessage ? (
@@ -1720,28 +1745,43 @@ function getRefreshStatusMessage({
   return "Values are current and ready for review.";
 }
 
-function useCountUpValue(value: number, isReducedMotionEnabled: boolean, duration = 540) {
-  const animatedValue = useRef(new Animated.Value(0)).current;
-  const [displayValue, setDisplayValue] = useState(value);
+function useCountUpValue(value: number, isReducedMotionEnabled: boolean, duration = 920) {
+  const animatedValue = useRef(new Animated.Value(isReducedMotionEnabled ? value : 0)).current;
+  const latestValueRef = useRef(isReducedMotionEnabled ? value : 0);
+  const [displayValue, setDisplayValue] = useState(isReducedMotionEnabled ? value : 0);
 
   useEffect(() => {
     if (isReducedMotionEnabled) {
       animatedValue.stopAnimation();
+      latestValueRef.current = value;
       animatedValue.setValue(value);
       setDisplayValue(value);
       return;
     }
 
+    animatedValue.stopAnimation();
+    animatedValue.setValue(latestValueRef.current);
+
     const listenerId = animatedValue.addListener(({ value: nextValue }) => {
+      latestValueRef.current = nextValue;
       setDisplayValue(nextValue);
     });
 
+    const delta = Math.abs(value - latestValueRef.current);
+    const relativeDelta = Math.min(delta / Math.max(Math.abs(value), 1), 1);
+    const nextDuration = Math.round(Math.min(1400, Math.max(duration, duration + relativeDelta * 220)));
+
     Animated.timing(animatedValue, {
       toValue: value,
-      duration,
-      easing: Easing.out(Easing.cubic),
+      duration: nextDuration,
+      easing: Easing.out(Easing.poly(4)),
       useNativeDriver: false
-    }).start();
+    }).start(({ finished }) => {
+      if (finished) {
+        latestValueRef.current = value;
+        setDisplayValue(value);
+      }
+    });
 
     return () => {
       animatedValue.removeListener(listenerId);
@@ -1774,6 +1814,28 @@ function CountUpMoneyText({
   );
 }
 
+function AnimatedSection({
+  children,
+  trigger,
+  delayMs = 0,
+  durationMs = 520,
+  isReducedMotionEnabled
+}: {
+  children: ReactNode;
+  trigger: string | number;
+  delayMs?: number;
+  durationMs?: number;
+  isReducedMotionEnabled: boolean;
+}) {
+  const progress = useSettleMotion(trigger, isReducedMotionEnabled, {
+    delayMs,
+    durationMs,
+    fromValue: 0
+  });
+
+  return <Animated.View style={getSectionRevealStyle(progress)}>{children}</Animated.View>;
+}
+
 function AnimatedListItem({
   children,
   index,
@@ -1786,8 +1848,8 @@ function AnimatedListItem({
   isReducedMotionEnabled: boolean;
 }) {
   const progress = useSettleMotion(`${triggerKey}-${index}`, isReducedMotionEnabled, {
-    delayMs: Math.min(index * 42, 220),
-    durationMs: 300,
+    delayMs: Math.min(index * 55, 280),
+    durationMs: 440,
     fromValue: 0
   });
 
@@ -2064,7 +2126,7 @@ function useSettleMotion(
 ) {
   const progress = useMemo(() => new Animated.Value(1), []);
   const delayMs = options?.delayMs ?? 0;
-  const durationMs = options?.durationMs ?? 260;
+  const durationMs = options?.durationMs ?? 420;
   const fromValue = options?.fromValue ?? 0;
 
   useEffect(() => {
@@ -2086,24 +2148,44 @@ function useSettleMotion(
   return progress;
 }
 
+function getSectionRevealStyle(progress: Animated.Value) {
+  return {
+    opacity: progress.interpolate({ inputRange: [0, 1], outputRange: [0, 1] }),
+    transform: [
+      { translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [18, 0] }) },
+      { scale: progress.interpolate({ inputRange: [0, 1], outputRange: [0.985, 1] }) }
+    ]
+  };
+}
+
 function getListRevealStyle(progress: Animated.Value) {
   return {
     opacity: progress.interpolate({ inputRange: [0, 1], outputRange: [0, 1] }),
-    transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [14, 0] }) }]
+    transform: [
+      { translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [18, 0] }) },
+      { scale: progress.interpolate({ inputRange: [0, 1], outputRange: [0.99, 1] }) }
+    ]
   };
 }
 
 function getContextTransitionStyle(progress: Animated.Value) {
   return {
-    opacity: progress.interpolate({ inputRange: [0, 1], outputRange: [0.88, 1] }),
-    transform: [{ translateX: progress.interpolate({ inputRange: [0, 1], outputRange: [8, 0] }) }]
+    opacity: progress.interpolate({ inputRange: [0, 1], outputRange: [0.82, 1] }),
+    transform: [
+      { translateX: progress.interpolate({ inputRange: [0, 1], outputRange: [12, 0] }) },
+      { translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [10, 0] }) },
+      { scale: progress.interpolate({ inputRange: [0, 1], outputRange: [0.99, 1] }) }
+    ]
   };
 }
 
 function getChartRevealStyle(progress: Animated.Value) {
   return {
-    opacity: progress.interpolate({ inputRange: [0, 1], outputRange: [0.86, 1] }),
-    transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [10, 0] }) }]
+    opacity: progress.interpolate({ inputRange: [0, 1], outputRange: [0.8, 1] }),
+    transform: [
+      { translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [16, 0] }) },
+      { scale: progress.interpolate({ inputRange: [0, 1], outputRange: [0.99, 1] }) }
+    ]
   };
 }
 
