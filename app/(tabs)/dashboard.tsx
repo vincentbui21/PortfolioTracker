@@ -3,13 +3,14 @@ import { useRouter } from "expo-router";
 
 import { Screen } from "@/src/components/screen";
 import { GlassCard } from "@/src/components/glass-card";
+import { FeedbackModal } from "@/src/components/feedback-modal";
 import { DashboardSkeleton } from "@/src/components/loading-states";
 import { MoneyText } from "@/src/components/money-text";
 import { QuantityUnitSelector } from "@/src/components/quantity-unit-selector";
 import { TrustStrip } from "@/src/components/trust-strip";
 import { usePortfolioStore } from "@/src/state/use-portfolio-store";
 import { colors, radius, spacing, touchTargets, typography } from "@/src/theme/design-tokens";
-import { ActivityIndicator, Alert, Animated, Easing, Modal, Platform, Pressable, ScrollView, StyleProp, StyleSheet, Text, TextInput, TextStyle, View, useWindowDimensions } from "react-native";
+import { ActivityIndicator, Animated, Easing, Modal, Platform, Pressable, ScrollView, StyleProp, StyleSheet, Text, TextInput, TextStyle, View, useWindowDimensions } from "react-native";
 import Svg, { Circle, Path } from "react-native-svg";
 
 import { breakpoints } from "@/src/theme/design-tokens";
@@ -63,6 +64,7 @@ export default function DashboardScreen() {
   const setCashMaturityDecision = usePortfolioStore((state) => state.setCashMaturityDecision);
   const cashMaturityDecisions = usePortfolioStore((state) => state.cashMaturityDecisions);
   const retryFailedQueueDispatch = usePortfolioStore((state) => state.retryFailedQueueDispatch);
+  const backupAccountSyncArtifacts = usePortfolioStore((state) => state.backupAccountSyncArtifacts);
   const transactions = usePortfolioStore((state) => state.transactions);
   const sellTransactions = usePortfolioStore((state) => state.sellTransactions);
   const guardedOfflineQueue = usePortfolioStore((state) => state.guardedOfflineQueue);
@@ -261,6 +263,10 @@ export default function DashboardScreen() {
   const hasAuthenticatedSession = Boolean(authSession?.accountId);
   const isActionFeedbackVisible = isLocalActionPending || Boolean(pendingActionLabel);
   const actionFeedbackLabel = pendingActionLabel ?? "Working on your request...";
+  const isCloudBackupConfigured = Boolean(
+    (process.env.EXPO_PUBLIC_BACKUP_API_URL ?? "").trim() &&
+    (process.env.EXPO_PUBLIC_BACKUP_SECRET ?? "").trim()
+  );
 
   useEffect(() => {
     if (buySymbols.length > 0 && !buySymbols.includes(buySymbol)) {
@@ -383,12 +389,23 @@ export default function DashboardScreen() {
   }
 
   function showCompletionConfirmation(title: string, message: string, guidance: string) {
-    if (Platform.OS === "web") {
-      setCompletionDialog({ title, message, guidance });
-      return;
+    setCompletionDialog({ title, message, guidance });
+  }
+
+  async function getGoogleSheetsSyncGuidance(actionLabel: string, pendingSync: boolean) {
+    if (pendingSync || isOffline) {
+      return `${actionLabel} is queued to sync to your Google Sheet when your device reconnects.`;
     }
 
-    Alert.alert(title, `${message}\n\n${guidance}`);
+    if (!hasAuthenticatedSession || !isCloudBackupConfigured) {
+      return `${actionLabel} is saved and queued to sync to your Google Sheet as soon as cloud backup is available.`;
+    }
+
+    const syncResult = await backupAccountSyncArtifacts();
+
+    return syncResult.success
+      ? `${actionLabel} has been synced to your Google Sheet.`
+      : `${actionLabel} is saved and queued to sync to your Google Sheet on the next backup retry.`;
   }
 
   async function handleCashMaturityAction(action: "reinvest" | "withdraw", line?: CashMaturityLine | null) {
@@ -459,7 +476,15 @@ export default function DashboardScreen() {
       }
 
       setSellFeedback(result.message);
-      showCompletionConfirmation(isCashWithdrawal ? "Withdrawal saved" : "Sell saved", result.message, isCashWithdrawal ? "Your cash withdrawal has been saved successfully." : "Your sell record has been saved successfully.");
+      const syncGuidance = await getGoogleSheetsSyncGuidance(
+        isCashWithdrawal ? "This cash withdrawal" : "This sell transaction",
+        Boolean(result.pendingSync)
+      );
+      showCompletionConfirmation(
+        isCashWithdrawal ? "Withdrawal saved" : "Sell saved",
+        result.message,
+        syncGuidance
+      );
       resetSellForm();
       setIsSellFormVisible(false);
     } finally {
@@ -538,10 +563,14 @@ export default function DashboardScreen() {
       }
 
       setBuyFeedback(result.message);
+      const syncGuidance = await getGoogleSheetsSyncGuidance(
+        editingTransactionId ? "This transaction update" : (isCashDeposit ? "This cash deposit" : "This buy transaction"),
+        Boolean(result.pendingSync)
+      );
       showCompletionConfirmation(
         editingTransactionId ? "Transaction updated" : "Buy saved",
         result.message,
-        editingTransactionId ? "Your changes were saved successfully." : "Your buy record has been saved successfully."
+        syncGuidance
       );
       resetTransactionForm();
       setIsTransactionFormVisible(false);
@@ -591,7 +620,8 @@ export default function DashboardScreen() {
     }
 
     setBuyFeedback(result.message);
-    showCompletionConfirmation("Transaction updated", result.message, "Your changes were saved successfully.");
+    const syncGuidance = await getGoogleSheetsSyncGuidance("This transaction update", Boolean(result.pendingSync));
+    showCompletionConfirmation("Transaction updated", result.message, syncGuidance);
     resetTransactionForm();
     setIsTransactionFormVisible(false);
   }
@@ -746,67 +776,23 @@ export default function DashboardScreen() {
               ) : null}
             </GlassCard>
 
-            <Modal
-              animationType="fade"
-              transparent
+            <FeedbackModal
               visible={Boolean(refreshBlockDialog)}
-              onRequestClose={() => setRefreshBlockDialog(null)}
-            >
-              <View style={styles.refreshDialogOverlay}>
-                <GlassCard
-                  style={styles.guardrailModalCard}
-                  accessible
-                  accessibilityRole="alert"
-                  accessibilityLabel={refreshBlockDialog?.title ?? "Refresh guidance"}
-                >
-                  <Text style={styles.guardrailTitle}>{refreshBlockDialog?.title}</Text>
-                  <Text style={styles.guardrailBody}>{refreshBlockDialog?.message}</Text>
-                  <Text style={styles.guardrailBody}>{refreshBlockDialog?.guidance}</Text>
-                  <View style={styles.guardrailActions}>
-                    <Pressable
-                      onPress={() => setRefreshBlockDialog(null)}
-                      style={({ pressed }) => [styles.guardrailConfirmAction, pressed && !isReducedMotionEnabled ? styles.inlineActionPressed : undefined]}
-                      accessibilityRole="button"
-                      accessibilityLabel="Confirm refresh guidance"
-                    >
-                      <Text style={styles.guardrailConfirmText}>Got it</Text>
-                    </Pressable>
+              title={refreshBlockDialog?.title ?? "Refresh guidance"}
+              message={refreshBlockDialog?.message}
+              guidance={refreshBlockDialog?.guidance}
+              actionLabel="Got it"
+              onClose={() => setRefreshBlockDialog(null)}
+            />
 
-                  </View>
-                </GlassCard>
-              </View>
-            </Modal>
-
-            <Modal
-              animationType="fade"
-              transparent
+            <FeedbackModal
               visible={Boolean(completionDialog)}
-              onRequestClose={() => setCompletionDialog(null)}
-            >
-              <View style={styles.refreshDialogOverlay}>
-                <GlassCard
-                  style={styles.guardrailModalCard}
-                  accessible
-                  accessibilityRole="alert"
-                  accessibilityLabel={completionDialog?.title ?? "Transaction saved"}
-                >
-                  <Text style={styles.guardrailTitle}>{completionDialog?.title}</Text>
-                  <Text style={styles.guardrailBody}>{completionDialog?.message}</Text>
-                  <Text style={styles.guardrailBody}>{completionDialog?.guidance}</Text>
-                  <View style={styles.guardrailActions}>
-                    <Pressable
-                      onPress={() => setCompletionDialog(null)}
-                      style={({ pressed }) => [styles.guardrailConfirmAction, pressed && !isReducedMotionEnabled ? styles.inlineActionPressed : undefined]}
-                      accessibilityRole="button"
-                      accessibilityLabel="Dismiss save confirmation"
-                    >
-                      <Text style={styles.guardrailConfirmText}>Done</Text>
-                    </Pressable>
-                  </View>
-                </GlassCard>
-              </View>
-            </Modal>
-
+              title={completionDialog?.title ?? "Transaction saved"}
+              message={completionDialog?.message}
+              guidance={completionDialog?.guidance}
+              actionLabel="Done"
+              onClose={() => setCompletionDialog(null)}
+            />
             <Modal
               animationType="fade"
               transparent

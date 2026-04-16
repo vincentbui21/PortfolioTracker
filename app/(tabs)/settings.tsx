@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 
+import { FeedbackModal } from "@/src/components/feedback-modal";
 import { Screen } from "@/src/components/screen";
 import { GlassCard } from "@/src/components/glass-card";
 import { TrustStrip } from "@/src/components/trust-strip";
@@ -21,6 +22,7 @@ export default function SettingsScreen() {
   const setNotificationChannelEnabled = usePortfolioStore((state) => state.setNotificationChannelEnabled);
 
   const [cloudBackupFeedback, setCloudBackupFeedback] = useState<string | null>(null);
+  const [cloudActionDialog, setCloudActionDialog] = useState<{ title: string; message: string; guidance?: string | null } | null>(null);
   const [notificationFeedback, setNotificationFeedback] = useState<string | null>(null);
   const [pendingPermissionConfirm, setPendingPermissionConfirm] = useState<"unknown" | "granted" | "denied" | null>(null);
   const [pendingCloudAction, setPendingCloudAction] = useState<"backup" | "restore" | null>(null);
@@ -43,7 +45,13 @@ export default function SettingsScreen() {
     try {
       const result = await backupAccountSyncArtifacts();
       setCloudBackupFeedback(result.message);
-      Alert.alert(result.success ? "Cloud backup" : "Backup issue", result.message);
+      setCloudActionDialog({
+        title: result.success ? "Cloud backup" : "Backup issue",
+        message: result.message,
+        guidance: result.success
+          ? "Your latest portfolio snapshot is now synced to your Google Sheet backup."
+          : "The Google Sheet sync did not finish. Retry after checking your connection and backup settings."
+      });
     } finally {
       setPendingCloudAction(null);
     }
@@ -56,7 +64,13 @@ export default function SettingsScreen() {
     try {
       const result = await restoreAccountSyncArtifacts();
       setCloudBackupFeedback(result.message);
-      Alert.alert(result.success ? "Cloud restore" : "Restore issue", result.message);
+      setCloudActionDialog({
+        title: result.success ? "Cloud restore" : "Restore issue",
+        message: result.message,
+        guidance: result.success
+          ? "The latest Google Sheet backup has been restored on this device."
+          : "The restore did not finish. Retry after confirming the Google Sheet backup is reachable."
+      });
     } finally {
       setPendingCloudAction(null);
     }
@@ -277,6 +291,14 @@ export default function SettingsScreen() {
 
           {notificationFeedback ? <Text style={styles.feedbackText}>{notificationFeedback}</Text> : null}
         </GlassCard>
+        <FeedbackModal
+          visible={Boolean(cloudActionDialog)}
+          title={cloudActionDialog?.title ?? "Cloud backup"}
+          message={cloudActionDialog?.message}
+          guidance={cloudActionDialog?.guidance}
+          actionLabel="Done"
+          onClose={() => setCloudActionDialog(null)}
+        />
       </ScrollView>
     </Screen>
   );
