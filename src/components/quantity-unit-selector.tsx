@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View, type ImageStyle, type TextStyle, type ViewStyle } from "react-native";
 
 import { getQuantityUnitLabel, getQuantityUnitOptions, type QuantityUnit } from "@/src/data/asset-units";
 import { colors, radius, spacing, touchTargets, typography } from "@/src/theme/design-tokens";
@@ -138,4 +138,4 @@ const styles = StyleSheet.create({
     color: colors.textMuted,
     ...typography.valueSmall
   }
-});
+} satisfies Record<string, ViewStyle | TextStyle | ImageStyle>);

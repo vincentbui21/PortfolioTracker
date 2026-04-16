@@ -4,11 +4,11 @@ import { HoldingsSkeleton } from "@/src/components/loading-states";
 import { MoneyText } from "@/src/components/money-text";
 import { TrustStrip } from "@/src/components/trust-strip";
 import { formatQuantityForDisplay } from "@/src/data/asset-units";
-import { MaterialIcons } from "@expo/vector-icons";
+import { deriveCashPosition } from "@/src/data/cash-interest";
 import { usePortfolioStore } from "@/src/state/use-portfolio-store";
 import { colors, radius, spacing, touchTargets, typography } from "@/src/theme/design-tokens";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
+import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions, type ImageStyle, type TextStyle, type ViewStyle } from "react-native";
 import Svg, { Polyline } from "react-native-svg";
 
 import { breakpoints } from "@/src/theme/design-tokens";
@@ -59,16 +59,26 @@ export default function HoldingsScreen() {
   const isLoading = usePortfolioStore((state) => state.isLoading);
   const isRefreshing = usePortfolioStore((state) => state.isRefreshing);
   const isOffline = usePortfolioStore((state) => state.isOffline);
+  const transactions = usePortfolioStore((state) => state.transactions);
+  const sellTransactions = usePortfolioStore((state) => state.sellTransactions);
+  const cashMaturityDecisions = usePortfolioStore((state) => state.cashMaturityDecisions);
   const refreshPortfolio = usePortfolioStore((state) => state.refreshPortfolio);
   const pricingStatusMessage = usePortfolioStore((state) => state.pricingStatusMessage);
   const refreshError = usePortfolioStore((state) => state.refreshError);
   const lastUpdatedAt = usePortfolioStore((state) => state.lastUpdatedAt);
   const [selectedInterval, setSelectedInterval] = useState<ChartInterval>("YTD");
+  const [selectedCashLine, setSelectedCashLine] = useState<ReturnType<typeof deriveCashPosition>["maturitySchedule"][number] | null>(null);
   const { width } = useWindowDimensions();
   const isTablet = width >= breakpoints.tablet;
   const isExpanded = width >= breakpoints.expanded;
   const hasAttemptedAutoRefresh = useRef(false);
   const historicalSeriesBySymbol = useMemo(() => buildHistoricalSeriesBySymbol(holdings, selectedInterval), [holdings, selectedInterval]);
+  const cashPositionSummary = useMemo(() => deriveCashPosition({
+    transactions,
+    sellTransactions,
+    decisions: cashMaturityDecisions,
+    asOfDate: new Date().toISOString().slice(0, 10)
+  }), [cashMaturityDecisions, sellTransactions, transactions]);
   const refreshStatusText = refreshError
     ? refreshError
     : pricingStatusMessage
@@ -131,7 +141,7 @@ export default function HoldingsScreen() {
               {isRefreshing ? (
                 <ActivityIndicator size="small" color={colors.primaryActionText} />
               ) : (
-                <MaterialIcons name="refresh" size={18} color={colors.primaryActionText} />
+                <Text style={styles.refreshButtonGlyph}>↻</Text>
               )}
             </Pressable>
           </View>
@@ -157,7 +167,8 @@ export default function HoldingsScreen() {
         </GlassCard>
 
         {holdings.map((holding) => {
-          const marketValue = holding.shares * holding.price;
+          const isCashHolding = holding.symbol === "CASH";
+          const marketValue = isCashHolding ? cashPositionSummary.currentValue : holding.shares * holding.price;
           const pricingStatusLabel = getPricingStatusLabel(holding.pricingStatus);
           const pricingBadgeTone = getPricingBadgeTone(holding.pricingStatus);
           const pricingNoteText = holding.symbol === "GOLD"
@@ -179,10 +190,13 @@ export default function HoldingsScreen() {
             ? ((history[history.length - 1].value - history[0].value) / history[0].value) * 100
             : null;
           const periodTone = periodChangePercent === null ? "default" : periodChangePercent >= 0 ? "gain" : "loss";
-          const quantityMetricLabel = holding.symbol === "CASH" ? "Balance" : "Quantity";
-          const quantityMetricValue = holding.symbol === "CASH"
-            ? formatCurrencyValue(holding.costBasis)
+          const quantityMetricLabel = isCashHolding ? "Balance" : "Quantity";
+          const quantityMetricValue = isCashHolding
+            ? formatCurrencyValue(cashPositionSummary.currentValue)
             : formatQuantityForDisplay(holding.symbol, holding.shares);
+          const cashTimeValue = cashPositionSummary.nextMaturityDate
+            ? formatDisplayDate(cashPositionSummary.nextMaturityDate)
+            : "No active term";
 
           return (
             <GlassCard
@@ -190,7 +204,9 @@ export default function HoldingsScreen() {
               style={[styles.card, isTablet && styles.cardTablet]}
               accessible
               accessibilityRole="summary"
-              accessibilityLabel={`${holding.symbol} ${holding.name}. ${pricingStatusLabel} ${holding.symbol === "DCDS" ? "daily NAV" : "pricing"}. Allocation ${holding.allocation.toFixed(1)} percent. ${latestPriceLabel} ${latestPriceValue}. Position value ${formatCurrencyValue(marketValue)}.${periodChangePercent === null ? " Historical change unavailable." : ` ${selectedInterval} change ${formatPercentSigned(periodChangePercent)}.`}`}
+              accessibilityLabel={isCashHolding
+                ? `${holding.symbol} ${holding.name}. Allocation ${holding.allocation.toFixed(1)} percent. Total ${formatCurrencyValue(cashPositionSummary.currentValue)}. Estimated return ${formatCurrencyValue(cashPositionSummary.estimatedProfit)}. ${cashPositionSummary.nextMaturityDate ? `Next maturity ${formatDisplayDate(cashPositionSummary.nextMaturityDate)}.` : "No active term."}`
+                : `${holding.symbol} ${holding.name}. ${pricingStatusLabel} ${holding.symbol === "DCDS" ? "daily NAV" : "pricing"}. Allocation ${holding.allocation.toFixed(1)} percent. ${latestPriceLabel} ${latestPriceValue}. Position value ${formatCurrencyValue(marketValue)}.${periodChangePercent === null ? " Historical change unavailable." : ` ${selectedInterval} change ${formatPercentSigned(periodChangePercent)}.`}`}
               accessibilityHint="Holding summary card with pricing and simplified position metrics."
             >
               <View style={styles.cardHeader}>
@@ -213,29 +229,84 @@ export default function HoldingsScreen() {
                 <Text style={styles.pricingNote}>Primary daily NAV source: FMarket public feed.</Text>
               ) : null}
 
-              <View style={styles.historySection}>
-                <View style={styles.historyHeader}>
-                  <Text style={styles.historyTitle}>{INTERVAL_META[selectedInterval].label} {holding.symbol === "DCDS" ? "NAV" : "price"} trend</Text>
-                  <MoneyText tone={periodTone} variant="small" style={styles.historyDrift}>
-                    {periodChangePercent === null ? "--" : formatPercentSigned(periodChangePercent)}
-                  </MoneyText>
+              {isCashHolding ? (
+                <View style={styles.metricsStack}>
+                  <Metric label="Total" value={formatCurrencyValue(cashPositionSummary.currentValue)} tone="default" featured />
+                  {cashPositionSummary.maturitySchedule.length > 0 ? cashPositionSummary.maturitySchedule.map((line) => (
+                    <Metric
+                      key={`${line.lotId}-${line.maturityDate}`}
+                      label="Estimated return"
+                      value={`${formatCurrencyValue(line.estimatedProfit)} - ${formatDisplayDate(line.maturityDate)}`}
+                      tone="gain"
+                      featured
+                      onPress={() => setSelectedCashLine(line)}
+                    />
+                  )) : (
+                    <Metric label="Time" value={cashTimeValue} tone="default" featured />
+                  )}
                 </View>
+              ) : (
+                <>
+                  <View style={styles.historySection}>
+                    <View style={styles.historyHeader}>
+                      <Text style={styles.historyTitle}>{INTERVAL_META[selectedInterval].label} {holding.symbol === "DCDS" ? "NAV" : "price"} trend</Text>
+                      <MoneyText tone={periodTone} variant="small" style={styles.historyDrift}>
+                        {periodChangePercent === null ? "--" : formatPercentSigned(periodChangePercent)}
+                      </MoneyText>
+                    </View>
 
-                <HistoricalValueChart points={history} interval={selectedInterval} />
+                    <HistoricalValueChart points={history} interval={selectedInterval} />
 
-              </View>
+                  </View>
 
-              <View style={styles.metricsStack}>
-                <Metric label={latestPriceLabel} value={latestPriceValue} tone="default" featured />
-                <View style={[styles.metricsRow, isTablet && styles.metricsRowTablet]}>
-                  <Metric label={quantityMetricLabel} value={quantityMetricValue} compact />
-                  <Metric label="Value" value={formatCurrencyValue(marketValue)} tone="default" compact />
-                </View>
-              </View>
+                  <View style={styles.metricsStack}>
+                    <Metric label={latestPriceLabel} value={latestPriceValue} tone="default" featured />
+                    <View style={[styles.metricsRow, isTablet && styles.metricsRowTablet]}>
+                      <Metric label={quantityMetricLabel} value={quantityMetricValue} compact />
+                      <Metric label="Value" value={formatCurrencyValue(marketValue)} tone="default" compact />
+                    </View>
+                  </View>
+                </>
+              )}
             </GlassCard>
           );
         })}
       </ScrollView>
+
+      <Modal transparent animationType="fade" visible={Boolean(selectedCashLine)} onRequestClose={() => setSelectedCashLine(null)}>
+        <View style={styles.detailOverlay}>
+          <GlassCard style={styles.detailDialog}>
+            <Text style={styles.detailTitle}>Savings details</Text>
+            {selectedCashLine ? (
+              <View style={styles.detailStack}>
+                <View style={styles.detailItem}>
+                  <Text style={styles.detailLabel}>Deposit amount</Text>
+                  <Text style={styles.detailValue}>{formatCurrencyValue(selectedCashLine.principal)}</Text>
+                </View>
+                <View style={styles.detailItem}>
+                  <Text style={styles.detailLabel}>Estimated return</Text>
+                  <Text style={styles.detailValue}>{formatCurrencyValue(selectedCashLine.estimatedProfit)}</Text>
+                </View>
+                <View style={styles.detailItem}>
+                  <Text style={styles.detailLabel}>Interest rate</Text>
+                  <Text style={styles.detailValue}>{selectedCashLine.annualInterestRate}%/year</Text>
+                </View>
+                <View style={styles.detailItem}>
+                  <Text style={styles.detailLabel}>Time interval</Text>
+                  <Text style={styles.detailValue}>{selectedCashLine.termMonths} month{selectedCashLine.termMonths === 1 ? "" : "s"}</Text>
+                </View>
+                <View style={styles.detailItem}>
+                  <Text style={styles.detailLabel}>From - to</Text>
+                  <Text style={styles.detailValue}>{formatDisplayDate(getCycleStartDate(selectedCashLine.maturityDate, selectedCashLine.termMonths))} - {formatDisplayDate(selectedCashLine.maturityDate)}</Text>
+                </View>
+              </View>
+            ) : null}
+            <Pressable onPress={() => setSelectedCashLine(null)} style={({ pressed }) => [styles.detailCloseButton, pressed ? styles.intervalTabPressed : undefined]}>
+              <Text style={styles.detailCloseButtonText}>Close</Text>
+            </Pressable>
+          </GlassCard>
+        </View>
+      </Modal>
     </Screen>
   );
 }
@@ -336,29 +407,71 @@ function Metric({
   value,
   tone = "default",
   compact = false,
-  featured = false
+  featured = false,
+  onPress
 }: {
   label: string;
   value: string;
   tone?: "default" | "gain" | "loss";
   compact?: boolean;
   featured?: boolean;
+  onPress?: () => void;
 }) {
-  return (
-    <View style={[styles.metric, compact && styles.metricCompact, featured && styles.metricFeatured]} accessibilityLabel={`${label} ${value}`}>
+  const content = (
+    <>
       <Text style={styles.metricLabel}>{label}</Text>
       <MoneyText
         tone={tone}
         variant="small"
         style={[styles.metricValue, compact && styles.metricValueCompact, featured && styles.metricValueFeatured]}
-        numberOfLines={1}
+        numberOfLines={2}
         adjustsFontSizeToFit
         minimumFontScale={0.75}
       >
         {value}
       </MoneyText>
+    </>
+  );
+
+  if (onPress) {
+    return (
+      <Pressable
+        onPress={onPress}
+        style={({ pressed }) => [styles.metric, compact && styles.metricCompact, featured && styles.metricFeatured, pressed ? styles.intervalTabPressed : undefined]}
+        accessibilityRole="button"
+        accessibilityLabel={`${label} ${value}`}
+      >
+        {content}
+      </Pressable>
+    );
+  }
+
+  return (
+    <View style={[styles.metric, compact && styles.metricCompact, featured && styles.metricFeatured]} accessibilityLabel={`${label} ${value}`}>
+      {content}
     </View>
   );
+}
+
+function formatDisplayDate(value: string) {
+  const date = new Date(`${value}T00:00:00`);
+
+  if (Number.isNaN(date.getTime())) {
+    return value;
+  }
+
+  return date.toLocaleDateString("vi-VN");
+}
+
+function getCycleStartDate(maturityDate: string, termMonths: number) {
+  const date = new Date(`${maturityDate}T00:00:00`);
+
+  if (Number.isNaN(date.getTime())) {
+    return maturityDate;
+  }
+
+  date.setMonth(date.getMonth() - Math.max(0, Math.floor(termMonths)));
+  return date.toISOString().slice(0, 10);
 }
 
 function formatCurrencyValue(value: number, options?: { minimumFractionDigits?: number; maximumFractionDigits?: number }) {
@@ -534,6 +647,12 @@ const styles = StyleSheet.create({
   refreshButtonText: {
     color: colors.primaryActionText,
     ...typography.label
+  },
+  refreshButtonGlyph: {
+    color: colors.primaryActionText,
+    fontSize: 18,
+    fontWeight: "700",
+    lineHeight: 20
   },
   refreshStatus: {
     color: colors.textMuted,
@@ -804,5 +923,49 @@ const styles = StyleSheet.create({
   },
   metricValueCompact: {
     flexShrink: 1
+  },
+  detailOverlay: {
+    flex: 1,
+    backgroundColor: "rgba(3, 8, 24, 0.78)",
+    justifyContent: "center",
+    padding: spacing.lg
+  },
+  detailDialog: {
+    borderRadius: radius.lg,
+    gap: spacing.md
+  },
+  detailTitle: {
+    color: colors.text,
+    ...typography.section
+  },
+  detailStack: {
+    gap: spacing.sm
+  },
+  detailItem: {
+    borderRadius: radius.md,
+    backgroundColor: colors.surfaceMuted,
+    padding: spacing.md,
+    gap: spacing.xs
+  },
+  detailLabel: {
+    color: colors.textMuted,
+    ...typography.label
+  },
+  detailValue: {
+    color: colors.text,
+    ...typography.body
+  },
+  detailCloseButton: {
+    minHeight: touchTargets.comfortable,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primaryAction,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: spacing.lg,
+    alignSelf: "flex-end"
+  },
+  detailCloseButtonText: {
+    color: colors.primaryActionText,
+    ...typography.label
   }
-});
+} satisfies Record<string, ViewStyle | TextStyle | ImageStyle>);

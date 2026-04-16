@@ -30,6 +30,8 @@ import {
 	type GoogleDriveStoredBackup,
 	type SyncBackupSnapshotArtifact
 } from "@/src/data/remote/google-drive-backup";
+import { createGoogleDriveCloudStorage } from "@/src/data/remote/google-drive-cloud";
+import { createAppsScriptBackupStorage } from "@/src/data/remote/apps-script-backup";
 import {
 	buildCanonicalSyncEventType,
 	createCanonicalSyncEvent,
@@ -48,6 +50,28 @@ const SECURE_ACTIVE_SESSION_KEY = `${SECURE_SESSION_NAMESPACE}.active-session`;
 const SECURE_FALLBACK_NAMESPACE = `${SECURE_SESSION_NAMESPACE}.fallback`;
 const SYNC_PIPELINE_DEVICE_ID = "portfolio-tracker-device";
 const SYNC_PROGRESS_EVENT_TYPE = buildCanonicalSyncEventType("sync", "dispatch", "status");
+const PUBLIC_BACKUP_API_URL = process.env.EXPO_PUBLIC_BACKUP_API_URL?.trim() ?? "";
+const PUBLIC_BACKUP_SECRET = process.env.EXPO_PUBLIC_BACKUP_SECRET?.trim() ?? "";
+const PUBLIC_BACKUP_ACCOUNT_ID = process.env.EXPO_PUBLIC_BACKUP_ACCOUNT_ID?.trim() ?? "personal-backup";
+
+function hasConfiguredPublicCloudBackup() {
+	return PUBLIC_BACKUP_API_URL.length > 0 && PUBLIC_BACKUP_SECRET.length > 0;
+}
+
+function getConfiguredCloudBackupSession(): SyncSessionContext | null {
+	if (!hasConfiguredPublicCloudBackup()) {
+		return null;
+	}
+
+	return {
+		accountId: normalizeAccountId(PUBLIC_BACKUP_ACCOUNT_ID) || "personal-backup",
+		signedInAt: new Date().toISOString()
+	};
+}
+
+function getEffectiveSyncSession(session: SyncSessionContext | null) {
+	return hasAuthenticatedSession(session) ? session : getConfiguredCloudBackupSession();
+}
 
 function delay(ms: number) {
 	return new Promise<void>((resolve) => {
@@ -569,7 +593,7 @@ function applyCashPositionToHoldings({
 	sellTransactions: SellTransactionRecord[];
 	decisions?: CashMaturityDecision[];
 	asOfDate?: string;
-}) {
+}): PricingAwareHolding[] {
 	const cashPosition = deriveCashPosition({
 		transactions,
 		sellTransactions,
@@ -838,7 +862,7 @@ function isGuardedQueueQueued(status: GuardedOfflineQueueStatus) {
 	return status === "pending" || status === "syncing" || status === "failed";
 }
 
-function hasAuthenticatedSession(session: SyncSessionContext | null) {
+function hasAuthenticatedSession(session: SyncSessionContext | null): session is SyncSessionContext {
 	return Boolean(session?.accountId);
 }
 
@@ -981,6 +1005,62 @@ function buildRestoreSnapshotFromGoogleDriveBackup({
 		},
 		selectedAssetClass
 	);
+}
+
+function hasMeaningfulSnapshotData(snapshot: PersistedAccountSnapshot | null | undefined) {
+	if (!snapshot) {
+		return false;
+	}
+
+	return (
+		snapshot.totalValue > 0 ||
+		snapshot.pendingSyncCount > 0 ||
+		snapshot.transactions.length > 0 ||
+		snapshot.sellTransactions.length > 0 ||
+		snapshot.auditRecords.length > 0 ||
+		snapshot.guardedOfflineQueue.length > 0 ||
+		snapshot.holdings.some((holding) => holding.shares > 0 || holding.costBasis > 0 || holding.price > 0)
+	);
+}
+
+async function loadBestAvailableAccountSnapshot({
+	session,
+	selectedAssetClass
+}: {
+	session: SyncSessionContext;
+	selectedAssetClass: typeof portfolioFixtures.selectedAssetClass;
+}) {
+	const localArtifacts = await loadPersistedAccountSnapshot(session.accountId);
+
+	if (hasMeaningfulSnapshotData(localArtifacts)) {
+		return localArtifacts;
+	}
+
+	try {
+		const cloudStorage = await loadCloudBackupStorageForSession(session);
+		const googleDriveBackup = cloudStorage
+			? (await readGoogleDriveBackup({
+				accountId: session.accountId,
+				storage: cloudStorage
+			})) ?? await readGoogleDriveBackup({
+				accountId: session.accountId
+			})
+			: await readGoogleDriveBackup({
+				accountId: session.accountId
+			});
+
+		if (!googleDriveBackup) {
+			return localArtifacts;
+		}
+
+		return buildRestoreSnapshotFromGoogleDriveBackup({
+			backup: googleDriveBackup,
+			selectedAssetClass
+		});
+	} catch (error) {
+		console.warn("Bootstrap cloud restore skipped", error);
+		return localArtifacts;
+	}
 }
 
 function toTimestamp(value: string | null | undefined) {
@@ -1293,6 +1373,42 @@ function buildGoogleDriveSnapshotArtifact({
 	};
 }
 
+async function loadCloudBackupStorageForSession(session: SyncSessionContext | null) {
+	if (hasConfiguredPublicCloudBackup()) {
+		return createAppsScriptBackupStorage({
+			endpointUrl: PUBLIC_BACKUP_API_URL,
+			secret: PUBLIC_BACKUP_SECRET
+		});
+	}
+
+	if (!session || !hasAuthenticatedSession(session)) {
+		return null;
+	}
+
+	const securePath = getAccountScopedSecurePath(session.accountId, "session-artifacts");
+	const sessionSerialized = await secureGetItem(securePath);
+
+	if (!sessionSerialized) {
+		return null;
+	}
+
+	try {
+		const secureSession = JSON.parse(sessionSerialized) as Partial<SecureSessionArtifacts>;
+		const sessionToken = typeof secureSession.sessionToken === "string" ? secureSession.sessionToken.trim() : "";
+
+		if (sessionToken.length < 20) {
+			return null;
+		}
+
+		return createGoogleDriveCloudStorage({
+			accessToken: sessionToken,
+			namespace: "portfolio-tracker"
+		});
+	} catch {
+		return null;
+	}
+}
+
 async function persistGoogleDriveBackupSnapshot({
 	session,
 	state
@@ -1313,6 +1429,18 @@ async function persistGoogleDriveBackupSnapshot({
 		accountId: session.accountId,
 		snapshot
 	});
+
+	const cloudStorage = await loadCloudBackupStorageForSession(session);
+
+	if (!cloudStorage) {
+		return;
+	}
+
+	await writeGoogleDriveSnapshotArtifact({
+		accountId: session.accountId,
+		snapshot,
+		storage: cloudStorage
+	});
 }
 
 async function appendGoogleDriveSyncProgressLog({
@@ -1329,6 +1457,18 @@ async function appendGoogleDriveSyncProgressLog({
 	await appendGoogleDriveChangeLog({
 		accountId: session.accountId,
 		event
+	});
+
+	const cloudStorage = await loadCloudBackupStorageForSession(session);
+
+	if (!cloudStorage) {
+		return;
+	}
+
+	await appendGoogleDriveChangeLog({
+		accountId: session.accountId,
+		event,
+		storage: cloudStorage
 	});
 }
 
@@ -1478,40 +1618,52 @@ async function loadAuthenticatedSession() {
 
 async function persistAccountSyncArtifacts({
 	session,
-	state
+	state,
+	syncToCloud = false
 }: {
 	session: SyncSessionContext | null;
 	state: Record<string, any>;
+	syncToCloud?: boolean;
 }) {
-	if (!hasAuthenticatedSession(session)) {
+	const effectiveSession = getEffectiveSyncSession(session);
+
+	if (!effectiveSession) {
 		return;
 	}
 
 	const payload = {
-		accountId: session.accountId,
+		accountId: effectiveSession.accountId,
 		restoredAt: new Date().toISOString(),
 		...buildPersistedAccountSnapshot(state)
 	};
 
-	await AsyncStorage.setItem(getAccountScopedStoragePath(session.accountId, "artifacts"), JSON.stringify(payload));
-	await persistGoogleDriveBackupSnapshot({ session, state });
+	await AsyncStorage.setItem(getAccountScopedStoragePath(effectiveSession.accountId, "artifacts"), JSON.stringify(payload));
+
+	// Keep device persistence automatic, but only upload to the cloud when the user explicitly requests it.
+	if (!syncToCloud) {
+		return;
+	}
+
+	await persistGoogleDriveBackupSnapshot({ session: effectiveSession, state });
 }
 
 async function persistAccountSyncArtifactsSafely({
 	session,
 	state,
-	context
+	context,
+	syncToCloud = false
 }: {
 	session: SyncSessionContext | null;
 	state: Record<string, any>;
 	context: string;
+	syncToCloud?: boolean;
 }) {
 	try {
-		await persistAccountSyncArtifacts({ session, state });
+		await persistAccountSyncArtifacts({ session, state, syncToCloud });
 		return null;
 	} catch (error) {
 		console.error(`${context} persistence failed`, error);
-		return "Saved locally, but backup sync will retry later.";
+		return syncToCloud ? "Saved locally, but cloud backup will retry later." : "Saved locally on this device.";
 	}
 }
 
@@ -2133,6 +2285,7 @@ type PortfolioStore = typeof portfolioFixtures & {
 	unrealizedGainLossBySymbol: Record<string, number>;
 	combinedGainLossBySymbol: Record<string, number>;
 	cashMaturityDecisions: CashMaturityDecision[];
+	syncProgressStates: SyncDispatchProgressState[];
 	syncTelemetryRecords: SyncTelemetryRecord[];
 	notificationPreferences: NotificationPreferenceState;
 	criticalSyncNotifications: CriticalSyncNotification[];
@@ -2144,6 +2297,7 @@ type PortfolioStore = typeof portfolioFixtures & {
 	startAuthenticatedSession: (input: { accountId: string; sessionToken: string }) => Promise<{ success: boolean; message: string }>;
 	endAuthenticatedSession: () => Promise<void>;
 	restoreAccountSyncArtifacts: () => Promise<{ success: boolean; message: string }>;
+	backupAccountSyncArtifacts: () => Promise<{ success: boolean; message: string }>;
 	addBuyTransaction: (input: BuyTransactionInput) => TransactionActionResult;
 	addSellTransaction: (input: SellTransactionInput) => TransactionActionResult;
 	editTransaction: (input: EditTransactionInput) => TransactionActionResult;
@@ -2169,8 +2323,8 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 		isLocalActionPending: false,
 		isOffline: false,
 		isSyncDispatching: false,
-		authSession: null,
-		sessionGuardMessage: "Sign in to enable sync and restore operations.",
+		authSession: getConfiguredCloudBackupSession(),
+		sessionGuardMessage: hasConfiguredPublicCloudBackup() ? "Cloud backup is ready." : "Cloud backup setup is required.",
 		isDataStale: false,
 		pendingSyncCount: 0,
 		lastUpdatedAt: new Date().toISOString(),
@@ -2187,6 +2341,7 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 		unrealizedGainLossBySymbol: deriveUnrealizedGainLossBySymbol(portfolioFixtures.holdings as PricingAwareHolding[]),
 		combinedGainLossBySymbol: deriveUnrealizedGainLossBySymbol(portfolioFixtures.holdings as PricingAwareHolding[]),
 		cashMaturityDecisions: [],
+		syncProgressStates: [],
 		syncTelemetryRecords: [],
 		notificationPreferences: createDefaultNotificationPreferenceState(),
 		criticalSyncNotifications: [],
@@ -2251,25 +2406,64 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 			set(createBaselineAccountSnapshot(currentState.selectedAssetClass));
 
 			set({
-				authSession: null,
-				sessionGuardMessage: "Sign in to enable sync and restore operations."
+				authSession: getConfiguredCloudBackupSession(),
+				sessionGuardMessage: hasConfiguredPublicCloudBackup() ? "Cloud backup remains available." : "Cloud backup setup is required."
 			});
+		},
+		backupAccountSyncArtifacts: async () => {
+			const currentState = get();
+			const activeSession = getEffectiveSyncSession(currentState.authSession);
+
+			if (!activeSession) {
+				set({
+					sessionGuardMessage: "Cloud backup is not configured yet.",
+					refreshError: "Add your backup endpoint and secret before syncing to the cloud."
+				});
+				return { success: false, message: "Cloud backup is not configured yet." };
+			}
+
+			const warning = await persistAccountSyncArtifactsSafely({
+				session: activeSession,
+				state: currentState,
+				context: "Manual cloud backup",
+				syncToCloud: true
+			});
+
+			set({
+				authSession: activeSession,
+				sessionGuardMessage: warning ?? "Cloud backup synced successfully.",
+				refreshError: warning
+			});
+
+			return {
+				success: warning == null,
+				message: warning ?? `Cloud backup synced for ${activeSession.accountId}.`
+			};
 		},
 		restoreAccountSyncArtifacts: async () => {
 			const currentState = get();
+			const activeSession = getEffectiveSyncSession(currentState.authSession);
 
-			if (!hasAuthenticatedSession(currentState.authSession)) {
+			if (!activeSession) {
 				set({
-					sessionGuardMessage: "Restore blocked. Sign in with an authenticated account first.",
-					refreshError: "Restore blocked. Sign in to restore account-scoped sync artifacts."
+					sessionGuardMessage: "Cloud restore is not configured yet.",
+					refreshError: "Add your backup endpoint and secret before restoring from the cloud."
 				});
-				return { success: false, message: "Restore blocked without authenticated session." };
+				return { success: false, message: "Cloud restore is not configured yet." };
 			}
 
-			const localArtifacts = await loadPersistedAccountSnapshot(currentState.authSession.accountId);
-			const googleDriveBackup = await readGoogleDriveBackup({
-				accountId: currentState.authSession.accountId
-			});
+			const localArtifacts = await loadPersistedAccountSnapshot(activeSession.accountId);
+			const cloudStorage = await loadCloudBackupStorageForSession(activeSession);
+			const googleDriveBackup = cloudStorage
+				? (await readGoogleDriveBackup({
+					accountId: activeSession.accountId,
+					storage: cloudStorage
+				})) ?? await readGoogleDriveBackup({
+					accountId: activeSession.accountId
+				})
+				: await readGoogleDriveBackup({
+					accountId: activeSession.accountId
+				});
 			const googleDriveSnapshot = googleDriveBackup
 				? buildRestoreSnapshotFromGoogleDriveBackup({
 					backup: googleDriveBackup,
@@ -2290,9 +2484,10 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 				: localArtifacts ?? googleDriveSnapshot;
 
 			if (!artifacts || !hasAuthenticatedSession(currentState.authSession)) {
+				const accountIdLabel = currentState.authSession?.accountId ?? "this account";
 				set({
 					sessionGuardMessage: null,
-					refreshError: `No saved sync artifacts found for ${currentState.authSession.accountId}.`
+					refreshError: `No saved sync artifacts found for ${accountIdLabel}.`
 				});
 				return { success: false, message: "No account-scoped sync artifacts were found." };
 			}
@@ -2333,10 +2528,10 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 
 			const restoredAt = new Date();
 			const restoreSource = hybridResolution
-				? "hybrid local+Google Drive reconciliation"
+				? "hybrid local + cloud reconciliation"
 				: localArtifacts
 					? "device storage"
-					: "Google Drive backup";
+					: "cloud backup";
 			const conflictOutcome = hybridResolution?.outcome ?? null;
 			const restoreCompleteNotification = createCriticalSyncNotification({
 				kind: "restore-complete",
@@ -2743,22 +2938,23 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 				currentState.holdings.find((holding) => holding.symbol === symbol),
 				currentState.totalValue
 			) ?? createEmptyPositionSnapshot(normalized.unitPrice);
-			const nextTransactions = [
+			const nextTransaction: BuyTransactionRecord = {
+				id: transactionId,
+				symbol,
+				quantity: normalized.quantity,
+				quantityUnit: normalized.quantityUnit,
+				investedAmount: normalized.investedAmount,
+				acquisitionFees: normalized.acquisitionFees,
+				tradeDate: normalized.tradeDate,
+				unitPrice: normalized.unitPrice,
+				cashAnnualInterestRate: symbol === "CASH" ? input.cashAnnualInterestRate : undefined,
+				cashTermMonths: symbol === "CASH" ? input.cashTermMonths : undefined,
+				createdAt: new Date().toISOString(),
+				syncStatus: isPendingSync ? "pending" : "success"
+			};
+			const nextTransactions: BuyTransactionRecord[] = [
 				...currentState.transactions,
-				{
-					id: transactionId,
-					symbol,
-					quantity: normalized.quantity,
-					quantityUnit: normalized.quantityUnit,
-					investedAmount: normalized.investedAmount,
-					acquisitionFees: normalized.acquisitionFees,
-					tradeDate: normalized.tradeDate,
-					unitPrice: normalized.unitPrice,
-					cashAnnualInterestRate: symbol === "CASH" ? input.cashAnnualInterestRate : undefined,
-					cashTermMonths: symbol === "CASH" ? input.cashTermMonths : undefined,
-					createdAt: new Date().toISOString(),
-					syncStatus: isPendingSync ? "pending" : "success"
-				}
+				nextTransaction
 			];
 			const portfolioSnapshot = recomputeFromTransactions({
 				startingHoldings: createValuationBaselineHoldings(currentState.holdings),
@@ -3209,7 +3405,7 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 				currentState.totalValue
 			);
 
-			const updatedTransaction = {
+			const updatedTransaction: BuyTransactionRecord = {
 				...existingTransaction,
 				quantity: normalized.quantity,
 				quantityUnit: normalized.quantityUnit,
@@ -3228,7 +3424,7 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 						? "pending"
 						: "success"
 			};
-			const nextTransactions = currentState.transactions.map((transaction) =>
+			const nextTransactions: BuyTransactionRecord[] = currentState.transactions.map((transaction) =>
 				transaction.id === transactionId ? updatedTransaction : transaction
 			);
 			const portfolioSnapshot = recomputeFromTransactions({
@@ -4390,7 +4586,8 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 );
 
 export async function bootstrapPortfolioStore() {
-	const session = await loadAuthenticatedSession();
+	const secureSession = await loadAuthenticatedSession();
+	const session = secureSession ?? getConfiguredCloudBackupSession();
 
 	if (!session) {
 		usePortfolioStore.setState({ isLoading: false });
@@ -4402,7 +4599,7 @@ export async function bootstrapPortfolioStore() {
 	usePortfolioStore.setState({
 		...(accountSnapshot ?? createBaselineAccountSnapshot()),
 		authSession: session,
-		sessionGuardMessage: null,
+		sessionGuardMessage: hasConfiguredPublicCloudBackup() ? "Cloud backup is ready. Use Restore from cloud when needed." : null,
 		isLoading: false
 	});
 }

@@ -1,4 +1,4 @@
-import { Platform } from "react-native";
+import { Platform, type TextStyle } from "react-native";
 
 export const colors = {
   background: "#050816",
@@ -14,8 +14,10 @@ export const colors = {
   primaryActionText: "#071011",
   gain: "#7CFF8A",
   loss: "#FF6B7A",
+  danger: "#FF6B7A",
   gainText: "#A7FFB2",
   lossText: "#FF9AA6",
+  gainSurface: "rgba(124, 255, 138, 0.14)",
   shadow: "#000000",
   chartGlow: "rgba(200, 255, 46, 0.24)",
   backdrop: "#08111F"
@@ -49,6 +51,8 @@ export const radius = {
   pill: 999
 } as const;
 
+const tabularNumbers: NonNullable<TextStyle["fontVariant"]> = ["tabular-nums"];
+
 export const typography = {
   eyebrow: {
     fontSize: 12,
@@ -72,33 +76,43 @@ export const typography = {
     lineHeight: 22,
     fontWeight: "400" as const
   },
+  bodyStrong: {
+    fontSize: 15,
+    lineHeight: 22,
+    fontWeight: "700" as const
+  },
   label: {
     fontSize: 13,
     lineHeight: 18,
     fontWeight: "600" as const
   },
+  caption: {
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: "500" as const
+  },
   numeric: {
-    fontVariant: ["tabular-nums"] as const,
+    fontVariant: tabularNumbers,
     letterSpacing: Platform.OS === "android" ? 0.15 : 0
   },
   valueLarge: {
     fontSize: 34,
     lineHeight: 42,
     fontWeight: "800" as const,
-    fontVariant: ["tabular-nums"] as const,
+    fontVariant: tabularNumbers,
     letterSpacing: Platform.OS === "android" ? -0.15 : -0.2
   },
   valueMedium: {
     fontSize: 18,
     lineHeight: 24,
     fontWeight: "700" as const,
-    fontVariant: ["tabular-nums"] as const
+    fontVariant: tabularNumbers
   },
   valueSmall: {
     fontSize: 13,
     lineHeight: 18,
     fontWeight: "700" as const,
-    fontVariant: ["tabular-nums"] as const
+    fontVariant: tabularNumbers
   }
 } as const;
 

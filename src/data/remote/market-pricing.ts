@@ -347,9 +347,11 @@ function parseFmarketDcdsQuote(payload: unknown): MarketQuote {
     };
   }
 
+  const latestNav = latest.nav ?? 0;
+
   return {
     symbol: "DCDS",
-    price: toFixedCurrency(latest.nav),
+    price: toFixedCurrency(latestNav),
     status: "live",
     asOf: latest.navDate ? `${latest.navDate}T00:00:00Z` : null,
     source: "FMarket NAV API",

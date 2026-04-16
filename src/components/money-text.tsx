@@ -1,4 +1,4 @@
-import { Text, TextProps } from "react-native";
+import { Text, type TextProps, type TextStyle } from "react-native";
 
 import { colors, typography } from "@/src/theme/design-tokens";
 
@@ -7,11 +7,11 @@ type MoneyTextProps = TextProps & {
   variant?: "large" | "medium" | "small";
 };
 
-const variantStyles = {
+const variantStyles: Record<NonNullable<MoneyTextProps["variant"]>, TextStyle> = {
   large: typography.valueLarge,
   medium: typography.valueMedium,
   small: typography.valueSmall
-} as const;
+};
 
 const toneColors = {
   default: colors.text,

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
+import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 
 import { Screen } from "@/src/components/screen";
 import { GlassCard } from "@/src/components/glass-card";
@@ -7,9 +7,6 @@ import { TrustStrip } from "@/src/components/trust-strip";
 import { usePortfolioStore } from "@/src/state/use-portfolio-store";
 import { breakpoints, colors, radius, spacing, touchTargets, typography } from "@/src/theme/design-tokens";
 
-type LockTimeout = 1 | 5 | 15;
-
-const LOCK_TIMEOUT_OPTIONS: LockTimeout[] = [1, 5, 15];
 
 export default function SettingsScreen() {
   const { width } = useWindowDimensions();
@@ -17,41 +14,52 @@ export default function SettingsScreen() {
   const authSession = usePortfolioStore((state) => state.authSession);
   const sessionGuardMessage = usePortfolioStore((state) => state.sessionGuardMessage);
   const notificationPreferences = usePortfolioStore((state) => state.notificationPreferences);
-  const startAuthenticatedSession = usePortfolioStore((state) => state.startAuthenticatedSession);
-  const endAuthenticatedSession = usePortfolioStore((state) => state.endAuthenticatedSession);
+  const backupAccountSyncArtifacts = usePortfolioStore((state) => state.backupAccountSyncArtifacts);
   const restoreAccountSyncArtifacts = usePortfolioStore((state) => state.restoreAccountSyncArtifacts);
   const setNotificationPermission = usePortfolioStore((state) => state.setNotificationPermission);
   const setNotificationPreferenceEnabled = usePortfolioStore((state) => state.setNotificationPreferenceEnabled);
   const setNotificationChannelEnabled = usePortfolioStore((state) => state.setNotificationChannelEnabled);
 
-  const [sessionAccountId, setSessionAccountId] = useState("primary-account");
-  const [sessionToken, setSessionToken] = useState("demo-session-token");
-  const [authFeedback, setAuthFeedback] = useState<string | null>(null);
+  const [cloudBackupFeedback, setCloudBackupFeedback] = useState<string | null>(null);
   const [notificationFeedback, setNotificationFeedback] = useState<string | null>(null);
   const [pendingPermissionConfirm, setPendingPermissionConfirm] = useState<"unknown" | "granted" | "denied" | null>(null);
+  const [pendingCloudAction, setPendingCloudAction] = useState<"backup" | "restore" | null>(null);
 
-  const [lockTimeoutMinutes, setLockTimeoutMinutes] = useState<LockTimeout>(5);
-  const [autoLockEnabled, setAutoLockEnabled] = useState(true);
-  const [protectCriticalActions, setProtectCriticalActions] = useState(true);
+  const isCloudBackupConfigured = Boolean(
+    (process.env.EXPO_PUBLIC_BACKUP_API_URL ?? "").trim() &&
+    (process.env.EXPO_PUBLIC_BACKUP_SECRET ?? "").trim()
+  );
+  const isCloudActionPending = pendingCloudAction !== null;
+  const cloudPendingMessage = pendingCloudAction === "backup"
+    ? "Syncing your portfolio to the cloud..."
+    : pendingCloudAction === "restore"
+      ? "Restoring your portfolio from the cloud..."
+      : null;
 
-  async function handleStartAuthenticatedSession() {
-    setAuthFeedback(null);
-    const result = await startAuthenticatedSession({
-      accountId: sessionAccountId,
-      sessionToken
-    });
-    setAuthFeedback(result.message);
+  async function handleBackupNow() {
+    setPendingCloudAction("backup");
+    setCloudBackupFeedback("Syncing your portfolio to the cloud...");
+
+    try {
+      const result = await backupAccountSyncArtifacts();
+      setCloudBackupFeedback(result.message);
+      Alert.alert(result.success ? "Cloud backup" : "Backup issue", result.message);
+    } finally {
+      setPendingCloudAction(null);
+    }
   }
 
-  async function handleEndAuthenticatedSession() {
-    await endAuthenticatedSession();
-    setAuthFeedback("Authenticated sync session ended.");
-  }
+  async function handleRestoreCloudBackup() {
+    setPendingCloudAction("restore");
+    setCloudBackupFeedback("Restoring your portfolio from the cloud...");
 
-  async function handleRestoreAccountSyncArtifacts() {
-    setAuthFeedback(null);
-    const result = await restoreAccountSyncArtifacts();
-    setAuthFeedback(result.message);
+    try {
+      const result = await restoreAccountSyncArtifacts();
+      setCloudBackupFeedback(result.message);
+      Alert.alert(result.success ? "Cloud restore" : "Restore issue", result.message);
+    } finally {
+      setPendingCloudAction(null);
+    }
   }
 
   async function handleSetNotificationPermission(permission: "unknown" | "granted" | "denied", offlineGuardAcknowledged = false) {
@@ -101,134 +109,71 @@ export default function SettingsScreen() {
     <Screen
       eyebrow="Settings"
       title="Controls"
-      subtitle="Manage session guard behavior and notification preferences."
+      subtitle="Manage cloud backup and notification preferences."
     >
       <ScrollView contentContainerStyle={[styles.content, isExpanded && styles.contentExpanded]} showsVerticalScrollIndicator={false}>
         <TrustStrip />
+
         <GlassCard
           style={styles.card}
           accessible
           accessibilityRole="summary"
-          accessibilityLabel="Session guard settings"
-          accessibilityHint="Configure lock timeout and protection behavior for session-sensitive actions."
+          accessibilityLabel={`Cloud backup settings. ${authSession ? `Backup slot ${authSession.accountId}.` : "No backup slot active."}`}
+          accessibilityHint="Sync your portfolio to your Google Sheet and restore it on another device."
         >
-          <Text style={styles.cardTitle}>Session guard</Text>
-          <Text style={styles.cardBody}>Control lock timeout and protection behavior for account-scoped sync operations.</Text>
+          <Text style={styles.cardTitle}>Cloud backup</Text>
+          <Text style={styles.cardBody}>Sync your portfolio to your private Google Sheet so you can restore it on another phone.</Text>
+          <Text style={styles.hintText}>
+            Provider: Google Sheets • Status: {isCloudBackupConfigured ? (authSession ? `Ready for ${authSession.accountId}` : "Ready") : "Setup required"}
+          </Text>
+          <Text style={styles.hintText}>
+            {isCloudBackupConfigured
+              ? "Your backup uses the Apps Script endpoint you configured in the environment file. Nothing is uploaded on app open; cloud backup runs only when you tap Sync to cloud."
+              : "Add your Apps Script URL and secret in the environment file, then rebuild and reinstall the APK to enable cloud backup."}
+          </Text>
 
-          <View style={styles.formField}>
-            <Text style={styles.fieldLabel}>Account id</Text>
-            <TextInput
-              value={sessionAccountId}
-              onChangeText={setSessionAccountId}
-              placeholder="account-id"
-              placeholderTextColor={colors.textSubtle}
-              autoCorrect={false}
-              autoCapitalize="none"
-              style={styles.formInput}
-            />
-          </View>
-
-          <View style={styles.formField}>
-            <Text style={styles.fieldLabel}>Session token</Text>
-            <TextInput
-              value={sessionToken}
-              onChangeText={setSessionToken}
-              placeholder="token"
-              placeholderTextColor={colors.textSubtle}
-              autoCorrect={false}
-              autoCapitalize="none"
-              secureTextEntry
-              style={styles.formInput}
-            />
-          </View>
-
-          <View style={styles.formField}>
-            <Text style={styles.fieldLabel}>Lock timeout</Text>
-            <View style={styles.inlineOptions}>
-              {LOCK_TIMEOUT_OPTIONS.map((minutes) => {
-                const selected = minutes === lockTimeoutMinutes;
-
-                return (
-                  <Pressable
-                    key={minutes}
-                    onPress={() => setLockTimeoutMinutes(minutes)}
-                    style={({ pressed }) => [styles.chip, selected ? styles.chipSelected : undefined, pressed ? styles.chipPressed : undefined]}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Lock timeout ${minutes} minutes`}
-                    accessibilityState={{ selected }}
-                  >
-                    <Text style={[styles.chipText, selected ? styles.chipTextSelected : undefined]}>{minutes}m</Text>
-                  </Pressable>
-                );
-              })}
+          {cloudPendingMessage ? (
+            <View
+              style={styles.loadingNotice}
+              accessible
+              accessibilityLabel={cloudPendingMessage}
+              accessibilityLiveRegion="polite"
+            >
+              <ActivityIndicator color={colors.primaryAction} size="small" />
+              <Text style={styles.loadingNoticeText}>{cloudPendingMessage}</Text>
             </View>
-          </View>
+          ) : null}
 
-          <View style={styles.formField}>
-            <Text style={styles.fieldLabel}>Protection behavior</Text>
-            <View style={styles.inlineOptions}>
-              <Pressable
-                onPress={() => setAutoLockEnabled((value) => !value)}
-                style={({ pressed }) => [styles.toggle, autoLockEnabled ? styles.toggleEnabled : undefined, pressed ? styles.togglePressed : undefined]}
-                accessibilityRole="switch"
-                accessibilityState={{ checked: autoLockEnabled }}
-                accessibilityLabel="Auto lock session"
-              >
-                <Text style={[styles.toggleText, autoLockEnabled ? styles.toggleTextEnabled : undefined]}>{autoLockEnabled ? "Auto lock on" : "Auto lock off"}</Text>
-              </Pressable>
-
-              <Pressable
-                onPress={() => setProtectCriticalActions((value) => !value)}
-                style={({ pressed }) => [styles.toggle, protectCriticalActions ? styles.toggleEnabled : undefined, pressed ? styles.togglePressed : undefined]}
-                accessibilityRole="switch"
-                accessibilityState={{ checked: protectCriticalActions }}
-                accessibilityLabel="Protect critical sync actions"
-              >
-                <Text style={[styles.toggleText, protectCriticalActions ? styles.toggleTextEnabled : undefined]}>{protectCriticalActions ? "Critical action protection on" : "Critical action protection off"}</Text>
-              </Pressable>
-            </View>
-          </View>
-
-          <View style={styles.actionRow}>
+          <View style={styles.cloudActionRow}>
             <Pressable
               onPress={() => {
-                void handleStartAuthenticatedSession();
+                void handleBackupNow();
               }}
-              style={({ pressed }) => [styles.primaryAction, pressed ? styles.actionPressed : undefined]}
+              style={({ pressed }) => [styles.primaryAction, pressed ? styles.actionPressed : undefined, (!isCloudBackupConfigured || isCloudActionPending) ? styles.actionDisabled : undefined]}
+              disabled={!isCloudBackupConfigured || isCloudActionPending}
               accessibilityRole="button"
-              accessibilityLabel="Authenticate sync session"
+              accessibilityLabel="Sync portfolio to cloud backup"
             >
-              <Text style={styles.primaryActionText}>Authenticate session</Text>
+              {pendingCloudAction === "backup" ? <ActivityIndicator color={colors.primaryActionText} size="small" /> : null}
+              <Text style={styles.primaryActionText}>{pendingCloudAction === "backup" ? "Syncing..." : "Sync to cloud"}</Text>
             </Pressable>
 
             <Pressable
               onPress={() => {
-                void handleRestoreAccountSyncArtifacts();
+                void handleRestoreCloudBackup();
               }}
-              style={({ pressed }) => [styles.secondaryAction, pressed ? styles.actionPressed : undefined, !authSession ? styles.actionDisabled : undefined]}
-              disabled={!authSession}
+              style={({ pressed }) => [styles.secondaryAction, pressed ? styles.actionPressed : undefined, (!isCloudBackupConfigured || isCloudActionPending) ? styles.actionDisabled : undefined]}
+              disabled={!isCloudBackupConfigured || isCloudActionPending}
               accessibilityRole="button"
-              accessibilityLabel="Restore account sync data"
+              accessibilityLabel="Restore portfolio from cloud backup"
             >
-              <Text style={styles.secondaryActionText}>Restore sync data</Text>
-            </Pressable>
-
-            <Pressable
-              onPress={() => {
-                void handleEndAuthenticatedSession();
-              }}
-              style={({ pressed }) => [styles.dangerAction, pressed ? styles.actionPressed : undefined, !authSession ? styles.actionDisabled : undefined]}
-              disabled={!authSession}
-              accessibilityRole="button"
-              accessibilityLabel="End sync session"
-            >
-              <Text style={styles.dangerActionText}>End session</Text>
+              {pendingCloudAction === "restore" ? <ActivityIndicator color={colors.text} size="small" /> : null}
+              <Text style={styles.secondaryActionText}>{pendingCloudAction === "restore" ? "Restoring..." : "Restore from cloud"}</Text>
             </Pressable>
           </View>
 
-          <Text style={styles.hintText}>Active account: {authSession ? authSession.accountId : "none"} • Timeout: {lockTimeoutMinutes}m • Auto lock: {autoLockEnabled ? "on" : "off"} • Critical protection: {protectCriticalActions ? "on" : "off"}</Text>
+          {cloudBackupFeedback ? <Text style={styles.feedbackText}>{cloudBackupFeedback}</Text> : null}
           {sessionGuardMessage ? <Text style={styles.feedbackText}>{sessionGuardMessage}</Text> : null}
-          {authFeedback ? <Text style={styles.feedbackText}>{authFeedback}</Text> : null}
         </GlassCard>
 
         <GlassCard
@@ -244,42 +189,46 @@ export default function SettingsScreen() {
           </Text>
           <Text style={styles.hintText}>{notificationPreferences.statusMessage ?? "Notification status is idle."}</Text>
 
-          <View style={styles.actionRow}>
-            <Pressable
-              onPress={() => {
-                void handleSetNotificationPermission("granted");
-              }}
-              style={({ pressed }) => [styles.secondaryAction, pressed ? styles.actionPressed : undefined, !authSession ? styles.actionDisabled : undefined]}
-              disabled={!authSession}
-              accessibilityRole="button"
-              accessibilityLabel="Grant notification permission"
-            >
-              <Text style={styles.secondaryActionText}>Grant</Text>
-            </Pressable>
+          <View style={styles.toggleGroup}>
+            <View style={styles.toggleRow}>
+              <View style={styles.toggleMeta}>
+                <Text style={styles.channelTitle}>Notification access</Text>
+                <Text style={styles.channelDetail}>{notificationPreferences.permission === "granted" ? "Allowed" : "Tap to allow alerts"}</Text>
+              </View>
+              <Pressable
+                onPress={() => {
+                  void handleSetNotificationPermission(notificationPreferences.permission === "granted" ? "denied" : "granted");
+                }}
+                style={({ pressed }) => [styles.toggle, notificationPreferences.permission === "granted" ? styles.toggleEnabled : undefined, pressed ? styles.togglePressed : undefined]}
+                accessibilityRole="switch"
+                accessibilityState={{ checked: notificationPreferences.permission === "granted" }}
+                accessibilityLabel="Toggle notification access"
+              >
+                <Text style={[styles.toggleText, notificationPreferences.permission === "granted" ? styles.toggleTextEnabled : undefined]}>
+                  {notificationPreferences.permission === "granted" ? "On" : "Off"}
+                </Text>
+              </Pressable>
+            </View>
 
-            <Pressable
-              onPress={() => {
-                void handleSetNotificationPermission("denied");
-              }}
-              style={({ pressed }) => [styles.dangerAction, pressed ? styles.actionPressed : undefined, !authSession ? styles.actionDisabled : undefined]}
-              disabled={!authSession}
-              accessibilityRole="button"
-              accessibilityLabel="Deny notification permission"
-            >
-              <Text style={styles.dangerActionText}>Deny</Text>
-            </Pressable>
-
-            <Pressable
-              onPress={() => {
-                void handleSetNotificationPreferenceEnabled(!notificationPreferences.preferenceEnabled);
-              }}
-              style={({ pressed }) => [styles.primaryAction, pressed ? styles.actionPressed : undefined, !authSession ? styles.actionDisabled : undefined]}
-              disabled={!authSession}
-              accessibilityRole="button"
-              accessibilityLabel={notificationPreferences.preferenceEnabled ? "Disable notification preferences" : "Enable notification preferences"}
-            >
-              <Text style={styles.primaryActionText}>{notificationPreferences.preferenceEnabled ? "Disable" : "Enable"}</Text>
-            </Pressable>
+            <View style={styles.toggleRow}>
+              <View style={styles.toggleMeta}>
+                <Text style={styles.channelTitle}>Alerts enabled</Text>
+                <Text style={styles.channelDetail}>{notificationPreferences.preferenceEnabled ? "Portfolio alerts are active" : "Portfolio alerts are muted"}</Text>
+              </View>
+              <Pressable
+                onPress={() => {
+                  void handleSetNotificationPreferenceEnabled(!notificationPreferences.preferenceEnabled);
+                }}
+                style={({ pressed }) => [styles.toggle, notificationPreferences.preferenceEnabled ? styles.toggleEnabled : undefined, pressed ? styles.togglePressed : undefined]}
+                accessibilityRole="switch"
+                accessibilityState={{ checked: notificationPreferences.preferenceEnabled }}
+                accessibilityLabel="Toggle portfolio alerts"
+              >
+                <Text style={[styles.toggleText, notificationPreferences.preferenceEnabled ? styles.toggleTextEnabled : undefined]}>
+                  {notificationPreferences.preferenceEnabled ? "On" : "Off"}
+                </Text>
+              </Pressable>
+            </View>
           </View>
 
           {pendingPermissionConfirm ? (
@@ -304,21 +253,22 @@ export default function SettingsScreen() {
               const registration = notificationPreferences.channelRegistrations[channelId];
 
               return (
-                <View key={channelId} style={styles.channelRow}>
-                  <View style={styles.channelMeta}>
-                    <Text style={styles.channelTitle}>{channelId}</Text>
+                <View key={channelId} style={styles.toggleRow}>
+                  <View style={styles.toggleMeta}>
+                    <Text style={styles.channelTitle}>{channelId === "price-alerts" ? "Price alerts" : "Sync digest"}</Text>
                     <Text style={styles.channelDetail}>{enabled ? "Enabled" : "Disabled"} • {registration.registered ? "Registered" : registration.status === "pending" ? "Pending" : "Not registered"}</Text>
                   </View>
                   <Pressable
                     onPress={() => {
                       void handleSetNotificationChannelEnabled(channelId, !enabled);
                     }}
-                    style={({ pressed }) => [styles.secondaryAction, pressed ? styles.actionPressed : undefined, !authSession ? styles.actionDisabled : undefined]}
+                    style={({ pressed }) => [styles.toggle, enabled ? styles.toggleEnabled : undefined, pressed ? styles.togglePressed : undefined, !authSession ? styles.actionDisabled : undefined]}
                     disabled={!authSession}
-                    accessibilityRole="button"
+                    accessibilityRole="switch"
+                    accessibilityState={{ checked: enabled }}
                     accessibilityLabel={`${enabled ? "Disable" : "Enable"} ${channelId} channel`}
                   >
-                    <Text style={styles.secondaryActionText}>{enabled ? "Disable" : "Enable"}</Text>
+                    <Text style={[styles.toggleText, enabled ? styles.toggleTextEnabled : undefined]}>{enabled ? "On" : "Off"}</Text>
                   </Pressable>
                 </View>
               );
@@ -430,12 +380,22 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
     marginBottom: spacing.sm
   },
+  cloudActionRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: spacing.sm,
+    marginTop: spacing.md,
+    marginBottom: spacing.sm
+  },
   primaryAction: {
     minHeight: touchTargets.minimum,
     paddingHorizontal: spacing.md,
     borderRadius: radius.pill,
     backgroundColor: colors.primaryAction,
-    justifyContent: "center"
+    justifyContent: "center",
+    alignItems: "center",
+    flexDirection: "row",
+    gap: spacing.xs
   },
   primaryActionText: {
     color: colors.primaryActionText,
@@ -448,7 +408,10 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.surfaceMuted,
-    justifyContent: "center"
+    justifyContent: "center",
+    alignItems: "center",
+    flexDirection: "row",
+    gap: spacing.xs
   },
   secondaryActionText: {
     color: colors.text,
@@ -477,6 +440,23 @@ const styles = StyleSheet.create({
     color: colors.textMuted,
     ...typography.body
   },
+  loadingNotice: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.primaryAction,
+    backgroundColor: colors.surfaceMuted,
+    marginTop: spacing.md
+  },
+  loadingNoticeText: {
+    color: colors.text,
+    flex: 1,
+    ...typography.body
+  },
   feedbackText: {
     marginTop: spacing.xs,
     color: colors.text,
@@ -490,6 +470,25 @@ const styles = StyleSheet.create({
     padding: spacing.sm,
     gap: spacing.sm,
     backgroundColor: colors.surfaceMuted
+  },
+  toggleGroup: {
+    gap: spacing.sm,
+    marginBottom: spacing.md
+  },
+  toggleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: spacing.md,
+    borderWidth: 1,
+    borderColor: colors.divider,
+    borderRadius: radius.md,
+    padding: spacing.sm,
+    backgroundColor: colors.surfaceMuted
+  },
+  toggleMeta: {
+    flex: 1,
+    gap: spacing.xs
   },
   channelList: {
     gap: spacing.sm

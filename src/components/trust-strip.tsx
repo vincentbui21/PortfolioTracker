@@ -4,8 +4,9 @@ import { usePortfolioStore } from "@/src/state/use-portfolio-store";
 import { colors, radius, spacing, touchTargets, typography } from "@/src/theme/design-tokens";
 
 type TrustState = "online" | "offline";
+type TrustToneStyle = "onlineState" | "offlineState";
 
-const trustStateMeta: Record<TrustState, { label: string; toneStyle: keyof typeof styles }> = {
+const trustStateMeta: Record<TrustState, { label: string; toneStyle: TrustToneStyle }> = {
   online: {
     label: "Online",
     toneStyle: "onlineState"

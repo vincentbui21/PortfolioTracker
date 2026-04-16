@@ -20,7 +20,7 @@ import {
   getQuantityUnitLabel,
   type QuantityUnit
 } from "@/src/data/asset-units";
-import { EARLY_WITHDRAWAL_ANNUAL_RATE_PERCENT, deriveCashPosition, estimateCashWithdrawal } from "@/src/data/cash-interest";
+import { EARLY_WITHDRAWAL_ANNUAL_RATE_PERCENT, deriveCashPosition, estimateCashWithdrawal, type CashMaturityLine } from "@/src/data/cash-interest";
 
 type GuardedConfirmationState = {
   action: "edit" | "delete";
@@ -69,7 +69,6 @@ export default function DashboardScreen() {
   const selectedAssetClass = usePortfolioStore((state) => state.selectedAssetClass);
   const setSelectedAssetClass = usePortfolioStore((state) => state.setSelectedAssetClass);
   const assetClassSummaries = usePortfolioStore((state) => state.assetClassSummaries);
-  const criticalSyncNotifications = usePortfolioStore((state) => state.criticalSyncNotifications);
   const isReducedMotionEnabled = useReducedMotion();
   const isTablet = width >= breakpoints.tablet;
   const isExpanded = width >= breakpoints.expanded;
@@ -90,12 +89,6 @@ export default function DashboardScreen() {
       .filter((entry) => entry.status !== "success")
       .sort((left, right) => new Date(left.createdAt).getTime() - new Date(right.createdAt).getTime()),
     [guardedOfflineQueue]
-  );
-  const latestCriticalSyncNotifications = useMemo(
-    () => criticalSyncNotifications
-      .filter((notification) => notification.kind !== "milestone-net-worth" && notification.kind !== "milestone-drawdown")
-      .slice(0, 3),
-    [criticalSyncNotifications]
   );
   const failedQueueSummary = useMemo(() => {
     const failedBuys = transactions.filter((transaction) => transaction.syncStatus === "failed");
@@ -218,6 +211,8 @@ export default function DashboardScreen() {
   const [guardedConfirmation, setGuardedConfirmation] = useState<GuardedConfirmationState | null>(null);
   const [refreshBlockDialog, setRefreshBlockDialog] = useState<RefreshDialogState | null>(null);
   const [completionDialog, setCompletionDialog] = useState<RefreshDialogState | null>(null);
+  const [selectedCashDecisionLine, setSelectedCashDecisionLine] = useState<CashMaturityLine | null>(null);
+  const [pendingActionLabel, setPendingActionLabel] = useState<string | null>(null);
   const isBuyCashSelected = buySymbol === "CASH";
   const isSellCashSelected = sellSymbol === "CASH";
   const cashPositionSummary = useMemo(() => deriveCashPosition({
@@ -259,10 +254,13 @@ export default function DashboardScreen() {
       withdrawalDate: sellTradeDate
     });
   }, [isSellCashSelected, sellQuantity, sellTradeDate, sellTransactions, transactions]);
-  const nextCashActionLine = useMemo(() => cashPositionSummary.maturitySchedule.find((line) => (
+  const actionableCashLines = useMemo(() => cashPositionSummary.maturitySchedule.filter((line) => (
     line.status === "matured" || getDaysUntilDate(line.maturityDate) <= 7
-  )) ?? null, [cashPositionSummary]);
+  )), [cashPositionSummary]);
+  const nextCashActionLine = actionableCashLines[0] ?? null;
   const hasAuthenticatedSession = Boolean(authSession?.accountId);
+  const isActionFeedbackVisible = isLocalActionPending || Boolean(pendingActionLabel);
+  const actionFeedbackLabel = pendingActionLabel ?? "Working on your request...";
 
   useEffect(() => {
     if (buySymbols.length > 0 && !buySymbols.includes(buySymbol)) {
@@ -393,14 +391,16 @@ export default function DashboardScreen() {
     Alert.alert(title, `${message}\n\n${guidance}`);
   }
 
-  async function handleCashMaturityAction(action: "reinvest" | "withdraw") {
-    if (!nextCashActionLine) {
+  async function handleCashMaturityAction(action: "reinvest" | "withdraw", line?: CashMaturityLine | null) {
+    const targetLine = line ?? selectedCashDecisionLine ?? nextCashActionLine;
+
+    if (!targetLine) {
       return;
     }
 
     const result = await setCashMaturityDecision({
-      lotId: nextCashActionLine.lotId,
-      maturityDate: nextCashActionLine.maturityDate,
+      lotId: targetLine.lotId,
+      maturityDate: targetLine.maturityDate,
       action
     });
 
@@ -409,10 +409,11 @@ export default function DashboardScreen() {
       return;
     }
 
+    setSelectedCashDecisionLine(null);
     showCompletionConfirmation(
       action === "reinvest" ? "Reinvestment confirmed" : "Withdrawal confirmed",
-      result.message,
-      action === "reinvest" ? "The deposit will roll into the next term at maturity." : "The deposit will be taken out of bank cash at maturity."
+      `${formatCurrencyNumber(targetLine.estimatedProfit)} ₫ due on ${formatDisplayDate(targetLine.maturityDate)}. ${result.message}`,
+      action === "reinvest" ? "Only this selected deposit will roll into the next term at maturity." : "Only this selected deposit will be taken out of bank cash at maturity."
     );
   }
 
@@ -441,23 +442,29 @@ export default function DashboardScreen() {
       return;
     }
 
-    const result = await addSellTransaction({
-      symbol: sellSymbol,
-      quantity,
-      quantityUnit: sellQuantityUnit,
-      proceeds,
-      tradeDate: sellTradeDate
-    });
+    setPendingActionLabel(isCashWithdrawal ? "Saving cash withdrawal..." : "Saving sell transaction...");
 
-    if (!result.success) {
-      setSellFeedback(result.error);
-      return;
+    try {
+      const result = await addSellTransaction({
+        symbol: sellSymbol,
+        quantity,
+        quantityUnit: sellQuantityUnit,
+        proceeds,
+        tradeDate: sellTradeDate
+      });
+
+      if (!result.success) {
+        setSellFeedback(result.error);
+        return;
+      }
+
+      setSellFeedback(result.message);
+      showCompletionConfirmation(isCashWithdrawal ? "Withdrawal saved" : "Sell saved", result.message, isCashWithdrawal ? "Your cash withdrawal has been saved successfully." : "Your sell record has been saved successfully.");
+      resetSellForm();
+      setIsSellFormVisible(false);
+    } finally {
+      setPendingActionLabel(null);
     }
-
-    setSellFeedback(result.message);
-    showCompletionConfirmation(isCashWithdrawal ? "Withdrawal saved" : "Sell saved", result.message, isCashWithdrawal ? "Your cash withdrawal has been saved successfully." : "Your sell record has been saved successfully.");
-    resetSellForm();
-    setIsSellFormVisible(false);
   }
 
   async function handleSaveBuyTransaction() {
@@ -483,52 +490,64 @@ export default function DashboardScreen() {
       return;
     }
 
-    const result = editingTransactionId
-      ? await editTransaction({
-          transactionId: editingTransactionId,
-          quantity,
-          quantityUnit: buyQuantityUnit,
-          investedAmount,
-          tradeDate: buyTradeDate,
-          acquisitionFees,
-          cashAnnualInterestRate: isCashDeposit ? cashAnnualInterestRate : undefined,
-          cashTermMonths: isCashDeposit ? cashTermMonths : undefined,
-          offlineGuardAcknowledged: false
-        })
-      : await addBuyTransaction({
-          symbol: buySymbol,
-          quantity,
-          quantityUnit: buyQuantityUnit,
-          investedAmount,
-          tradeDate: buyTradeDate,
-          acquisitionFees,
-          cashAnnualInterestRate: isCashDeposit ? cashAnnualInterestRate : undefined,
-          cashTermMonths: isCashDeposit ? cashTermMonths : undefined
-        });
-
-    if (!result.success && result.guardrail?.class === "guarded" && result.guardrail.requiresConfirmation && editingTransactionId) {
-      setGuardedConfirmation({
-        action: "edit",
-        transactionId: editingTransactionId,
-        riskMessage: result.error,
-        guidance: result.guardrail.retryGuidance ?? "Confirm to continue offline or reconnect first."
-      });
-      return;
-    }
-
-    if (!result.success) {
-      setBuyFeedback(result.error);
-      return;
-    }
-
-    setBuyFeedback(result.message);
-    showCompletionConfirmation(
-      editingTransactionId ? "Transaction updated" : "Buy saved",
-      result.message,
-      editingTransactionId ? "Your changes were saved successfully." : "Your buy record has been saved successfully."
+    setPendingActionLabel(
+      editingTransactionId
+        ? "Saving transaction changes..."
+        : isCashDeposit
+          ? "Saving cash deposit..."
+          : "Saving buy transaction..."
     );
-    resetTransactionForm();
-    setIsTransactionFormVisible(false);
+
+    try {
+      const result = editingTransactionId
+        ? await editTransaction({
+            transactionId: editingTransactionId,
+            quantity,
+            quantityUnit: buyQuantityUnit,
+            investedAmount,
+            tradeDate: buyTradeDate,
+            acquisitionFees,
+            cashAnnualInterestRate: isCashDeposit ? cashAnnualInterestRate : undefined,
+            cashTermMonths: isCashDeposit ? cashTermMonths : undefined,
+            offlineGuardAcknowledged: false
+          })
+        : await addBuyTransaction({
+            symbol: buySymbol,
+            quantity,
+            quantityUnit: buyQuantityUnit,
+            investedAmount,
+            tradeDate: buyTradeDate,
+            acquisitionFees,
+            cashAnnualInterestRate: isCashDeposit ? cashAnnualInterestRate : undefined,
+            cashTermMonths: isCashDeposit ? cashTermMonths : undefined
+          });
+
+      if (!result.success && result.guardrail?.class === "guarded" && result.guardrail.requiresConfirmation && editingTransactionId) {
+        setGuardedConfirmation({
+          action: "edit",
+          transactionId: editingTransactionId,
+          riskMessage: result.error,
+          guidance: result.guardrail.retryGuidance ?? "Confirm to continue offline or reconnect first."
+        });
+        return;
+      }
+
+      if (!result.success) {
+        setBuyFeedback(result.error);
+        return;
+      }
+
+      setBuyFeedback(result.message);
+      showCompletionConfirmation(
+        editingTransactionId ? "Transaction updated" : "Buy saved",
+        result.message,
+        editingTransactionId ? "Your changes were saved successfully." : "Your buy record has been saved successfully."
+      );
+      resetTransactionForm();
+      setIsTransactionFormVisible(false);
+    } finally {
+      setPendingActionLabel(null);
+    }
   }
 
   async function handleConfirmGuardedAction() {
@@ -611,12 +630,11 @@ export default function DashboardScreen() {
               <GlassCard style={styles.cashMaturityNoticeCard} accessible accessibilityRole="alert" accessibilityLabel={`Cash deposit maturity reminder for ${formatDisplayDate(nextCashActionLine.maturityDate)}.`}>
                 <Text style={styles.cashMaturityNoticeTitle}>Cash maturity reminder</Text>
                 <Text style={styles.cashMaturityNoticeBody}>
-                  {nextCashActionLine.status === "matured"
-                    ? `A bank deposit matured on ${formatDisplayDate(nextCashActionLine.maturityDate)}.`
-                    : `A bank deposit will mature on ${formatDisplayDate(nextCashActionLine.maturityDate)} within the next 7 days.`}
-                  {nextCashActionLine.decidedAction
-                    ? ` Saved choice: ${nextCashActionLine.decidedAction === "reinvest" ? "reinvest it" : "take money out"}.`
-                    : " Choose whether to reinvest it or take the money out."}
+                  {actionableCashLines.length > 1
+                    ? `${actionableCashLines.length} cash deposits are mature or will mature within the next 7 days. Tap each profit box below to choose reinvest or take money out separately.`
+                    : nextCashActionLine.status === "matured"
+                      ? `A bank deposit matured on ${formatDisplayDate(nextCashActionLine.maturityDate)}. Tap its profit box below to choose reinvest or take money out.`
+                      : `A bank deposit will mature on ${formatDisplayDate(nextCashActionLine.maturityDate)} within the next 7 days. Tap its profit box below to choose reinvest or take money out.`}
                 </Text>
               </GlassCard>
             ) : null}
@@ -712,7 +730,7 @@ export default function DashboardScreen() {
                   accessibilityHint={Platform.OS === "web" ? undefined : "Fetches latest prices. If refresh is unavailable, a dialog explains the next step."}
                   hitSlop={8}
                 >
-                  {isRefreshing && !isReducedMotionEnabled ? <ActivityIndicator size="small" color={colors.primaryActionText} /> : null}
+                  {isRefreshing && !isReducedMotionEnabled ? <ActivityIndicator size="small" color={colors.primaryActionText} /> : <Text style={styles.refreshActionGlyph}>↻</Text>}
                   <Text style={styles.refreshActionText}>{isRefreshing ? "Refreshing..." : "Refresh values"}</Text>
                 </Pressable>
               </View>
@@ -789,6 +807,68 @@ export default function DashboardScreen() {
               </View>
             </Modal>
 
+            <Modal
+              animationType="fade"
+              transparent
+              visible={Boolean(selectedCashDecisionLine)}
+              onRequestClose={() => setSelectedCashDecisionLine(null)}
+            >
+              <View style={styles.refreshDialogOverlay}>
+                <GlassCard style={styles.guardrailModalCard} accessible accessibilityRole="alert" accessibilityLabel="Choose cash maturity action">
+                  <Text style={styles.guardrailTitle}>Choose cash action</Text>
+                  {selectedCashDecisionLine ? (
+                    <>
+                      <Text style={styles.guardrailBody}>Deposit amount: {formatCurrencyNumber(selectedCashDecisionLine.principal)} ₫</Text>
+                      <Text style={styles.guardrailBody}>Estimated return: {formatCurrencyNumber(selectedCashDecisionLine.estimatedProfit)} ₫</Text>
+                      <Text style={styles.guardrailBody}>Interest rate: {selectedCashDecisionLine.annualInterestRate}%/year</Text>
+                      <Text style={styles.guardrailBody}>Time interval: {selectedCashDecisionLine.termMonths} month{selectedCashDecisionLine.termMonths === 1 ? "" : "s"}</Text>
+                      <Text style={styles.guardrailBody}>From - to: {formatDisplayDate(getCycleStartDate(selectedCashDecisionLine.maturityDate, selectedCashDecisionLine.termMonths))} - {formatDisplayDate(selectedCashDecisionLine.maturityDate)}</Text>
+                      <View style={styles.cashActionRow}>
+                        <Pressable
+                          onPress={() => {
+                            void handleCashMaturityAction("reinvest", selectedCashDecisionLine);
+                          }}
+                          style={({ pressed }) => [
+                            styles.cashDecisionButton,
+                            selectedCashDecisionLine.decidedAction === "reinvest" ? styles.cashDecisionButtonSelected : undefined,
+                            pressed && !isReducedMotionEnabled ? styles.inlineActionPressed : undefined
+                          ]}
+                          accessibilityRole="button"
+                          accessibilityLabel="Reinvest this deposit"
+                        >
+                          <Text style={selectedCashDecisionLine.decidedAction === "reinvest" ? styles.cashDecisionButtonTextSelected : styles.cashDecisionButtonText}>Reinvest it</Text>
+                        </Pressable>
+                        <Pressable
+                          onPress={() => {
+                            void handleCashMaturityAction("withdraw", selectedCashDecisionLine);
+                          }}
+                          style={({ pressed }) => [
+                            styles.cashDecisionButton,
+                            selectedCashDecisionLine.decidedAction === "withdraw" ? styles.cashDecisionButtonSelected : undefined,
+                            pressed && !isReducedMotionEnabled ? styles.inlineActionPressed : undefined
+                          ]}
+                          accessibilityRole="button"
+                          accessibilityLabel="Take money out for this deposit"
+                        >
+                          <Text style={selectedCashDecisionLine.decidedAction === "withdraw" ? styles.cashDecisionButtonTextSelected : styles.cashDecisionButtonText}>Take money out</Text>
+                        </Pressable>
+                      </View>
+                      <View style={styles.guardrailActions}>
+                        <Pressable
+                          onPress={() => setSelectedCashDecisionLine(null)}
+                          style={({ pressed }) => [styles.guardrailCancelAction, pressed && !isReducedMotionEnabled ? styles.inlineActionPressed : undefined]}
+                          accessibilityRole="button"
+                          accessibilityLabel="Close cash action dialog"
+                        >
+                          <Text style={styles.guardrailCancelText}>Close</Text>
+                        </Pressable>
+                      </View>
+                    </>
+                  ) : null}
+                </GlassCard>
+              </View>
+            </Modal>
+
             <GlassCard
               accessible
               accessibilityRole="tablist"
@@ -838,47 +918,35 @@ export default function DashboardScreen() {
                       <View style={styles.assetMetric}>
                         <Text style={styles.assetMetricLabel}>Estimated profit</Text>
                         <View style={styles.cashScheduleList}>
-                          {cashPositionSummary.maturitySchedule.length > 0 ? cashPositionSummary.maturitySchedule.map((line) => (
-                            <Text key={`${line.lotId}-${line.maturityDate}`} style={styles.cashScheduleItem}>
-                              {formatCurrencyNumber(line.estimatedProfit)} ₫ - {formatDisplayDate(line.maturityDate)}
-                              {line.decidedAction ? ` • ${line.decidedAction === "reinvest" ? "reinvest selected" : "take-out selected"}` : line.status === "matured" ? " • awaiting action" : ""}
-                            </Text>
-                          )) : (
+                          {cashPositionSummary.maturitySchedule.length > 0 ? cashPositionSummary.maturitySchedule.map((line) => {
+                            const isActionable = line.status === "matured" || getDaysUntilDate(line.maturityDate) <= 7;
+
+                            return (
+                              <Pressable
+                                key={`${line.lotId}-${line.maturityDate}`}
+                                onPress={isActionable ? () => setSelectedCashDecisionLine(line) : undefined}
+                                disabled={!isActionable}
+                                style={({ pressed }) => [
+                                  styles.cashScheduleCard,
+                                  isActionable ? styles.cashScheduleCardActionable : undefined,
+                                  line.decidedAction ? styles.cashScheduleCardSelected : undefined,
+                                  pressed && isActionable && !isReducedMotionEnabled ? styles.inlineActionPressed : undefined
+                                ]}
+                                accessibilityRole={isActionable ? "button" : undefined}
+                                accessibilityLabel={`Cash estimated profit ${formatCurrencyNumber(line.estimatedProfit)} đồng on ${formatDisplayDate(line.maturityDate)}`}
+                              >
+                                <Text style={styles.cashScheduleItem}>
+                                  {formatCurrencyNumber(line.estimatedProfit)} ₫ - {formatDisplayDate(line.maturityDate)}
+                                </Text>
+                                {line.decidedAction ? (
+                                  <Text style={styles.cashScheduleMeta}>{line.decidedAction === "reinvest" ? "Reinvest selected" : "Take money out selected"}</Text>
+                                ) : null}
+                              </Pressable>
+                            );
+                          }) : (
                             <Text style={styles.summaryCopy}>No active cash deposits.</Text>
                           )}
                         </View>
-                        {nextCashActionLine ? (
-                          <View style={styles.cashActionRow}>
-                            <Pressable
-                              onPress={() => {
-                                void handleCashMaturityAction("reinvest");
-                              }}
-                              style={({ pressed }) => [
-                                styles.cashDecisionButton,
-                                nextCashActionLine.decidedAction === "reinvest" ? styles.cashDecisionButtonSelected : undefined,
-                                pressed && !isReducedMotionEnabled ? styles.inlineActionPressed : undefined
-                              ]}
-                              accessibilityRole="button"
-                              accessibilityLabel="Choose reinvestment"
-                            >
-                              <Text style={nextCashActionLine.decidedAction === "reinvest" ? styles.cashDecisionButtonTextSelected : styles.cashDecisionButtonText}>Reinvest it</Text>
-                            </Pressable>
-                            <Pressable
-                              onPress={() => {
-                                void handleCashMaturityAction("withdraw");
-                              }}
-                              style={({ pressed }) => [
-                                styles.cashDecisionButton,
-                                nextCashActionLine.decidedAction === "withdraw" ? styles.cashDecisionButtonSelected : undefined,
-                                pressed && !isReducedMotionEnabled ? styles.inlineActionPressed : undefined
-                              ]}
-                              accessibilityRole="button"
-                              accessibilityLabel="Choose take money out"
-                            >
-                              <Text style={nextCashActionLine.decidedAction === "withdraw" ? styles.cashDecisionButtonTextSelected : styles.cashDecisionButtonText}>Take money out</Text>
-                            </Pressable>
-                          </View>
-                        ) : null}
                       </View>
                     ) : (
                       <View style={styles.assetMetric}>
@@ -914,45 +982,6 @@ export default function DashboardScreen() {
               />
             </View>
 
-            {latestCriticalSyncNotifications.length > 0 ? (
-              <GlassCard
-                style={styles.syncWarningCard}
-                accessible
-                accessibilityRole="summary"
-                accessibilityLabel={`${latestCriticalSyncNotifications.length} important alert${latestCriticalSyncNotifications.length === 1 ? "" : "s"} available.`}
-                accessibilityHint="Important alerts include sync recovery and restore status with quick links to relevant controls."
-              >
-                <Text style={styles.syncWarningTitle}>Important alerts</Text>
-                <View style={styles.transactionList}>
-                  {latestCriticalSyncNotifications.map((notification) => (
-                    <View key={notification.id} style={styles.transactionRow}>
-                      <View style={styles.transactionRowMeta}>
-                        <View style={styles.transactionRowHeader}>
-                          <Text style={styles.transactionRowTitle}>{notification.title}</Text>
-                          <View style={[styles.transactionSyncBadge, getTransactionSyncBadgeStyle(notification.kind === "sync-failure" || notification.kind === "restore-failed" ? "failed" : "success")]}>
-                            <Text style={[styles.transactionSyncBadgeText, getTransactionSyncBadgeTextStyle(notification.kind === "sync-failure" || notification.kind === "restore-failed" ? "failed" : "success")]}>Important</Text>
-                          </View>
-                        </View>
-                        <Text style={styles.transactionRowDetail}>{notification.message}</Text>
-                      </View>
-                      <View style={styles.transactionRowActions}>
-                        <Pressable
-                          onPress={() => {
-                            router.push(notification.deepLink as never);
-                          }}
-                          style={({ pressed }) => [styles.recoveryRetryAction, pressed && !isReducedMotionEnabled ? styles.inlineActionPressed : undefined]}
-                          accessibilityRole="button"
-                          accessibilityLabel="Open alert status"
-                          accessibilityHint={Platform.OS === "web" ? undefined : "Navigates to the status screen indicated by this alert."}
-                        >
-                          <Text style={styles.recoveryRetryActionText}>Open status</Text>
-                        </Pressable>
-                      </View>
-                    </View>
-                  ))}
-                </View>
-              </GlassCard>
-            ) : null}
 
             {syncWarningMessage ? (
               <GlassCard
@@ -1066,9 +1095,7 @@ export default function DashboardScreen() {
                           strokeWidth={segment.isSelected ? 4 : 2}
                           onPress={Platform.OS === "web" ? undefined : () => setSelectedAssetClass(segment.key)}
                           accessible={Platform.OS === "web" ? undefined : true}
-                          accessibilityRole="button"
                           accessibilityLabel={`${segment.label} ${segment.allocation.toFixed(1)} percent${segment.isSelected ? ", selected" : ""}`}
-                          accessibilityHint={Platform.OS === "web" ? undefined : "Highlights this asset class in the legend and summary block."}
                         />
                       );
                     })}
@@ -1109,6 +1136,18 @@ export default function DashboardScreen() {
                 {isReducedMotionEnabled ? <Text style={styles.motionFallbackNote}>Reduced-motion mode: chart reveal and class highlight transitions are instant.</Text> : null}
               </GlassCard>
             </Animated.View>
+
+            {isActionFeedbackVisible ? (
+              <View
+                style={styles.actionProgressBanner}
+                accessible
+                accessibilityLabel={actionFeedbackLabel}
+                accessibilityLiveRegion="polite"
+              >
+                <ActivityIndicator color={colors.primaryAction} size="small" />
+                <Text style={styles.actionProgressText}>{actionFeedbackLabel}</Text>
+              </View>
+            ) : null}
 
             <GlassCard style={styles.transactionCard} accessible accessibilityRole="summary" accessibilityLabel="Buy transaction form" accessibilityHint="Enter quantity, invested amount, date, and fees to save a buy transaction.">
               <View style={styles.transactionHeaderRow}>
@@ -1223,7 +1262,7 @@ export default function DashboardScreen() {
                         symbol={buySymbol || "DCDS"}
                         selectedUnit={buyQuantityUnit}
                         onSelect={setBuyQuantityUnit}
-                        disabled={isLocalActionPending}
+                        disabled={isActionFeedbackVisible}
                       />
 
                       <FormField
@@ -1262,14 +1301,14 @@ export default function DashboardScreen() {
                     onPress={() => {
                       void handleSaveBuyTransaction();
                     }}
-                    style={({ pressed }) => [styles.saveAction, pressed && !isReducedMotionEnabled ? styles.primaryActionPressed : undefined, isLocalActionPending ? styles.saveActionDisabled : undefined]}
+                    style={({ pressed }) => [styles.saveAction, pressed && !isReducedMotionEnabled ? styles.primaryActionPressed : undefined, isActionFeedbackVisible ? styles.saveActionDisabled : undefined]}
                     accessibilityRole="button"
                     accessibilityLabel={editingTransactionId ? "Save transaction changes" : "Save buy transaction"}
                     accessibilityHint={Platform.OS === "web" ? undefined : editingTransactionId ? "Saves edits and recalculates portfolio totals." : "Persists this buy entry and updates portfolio totals."}
-                    disabled={isLocalActionPending}
+                    disabled={isActionFeedbackVisible}
                   >
-                    {isLocalActionPending ? <ActivityIndicator color={colors.primaryActionText} size="small" /> : null}
-                    <Text style={styles.primaryActionText}>{isLocalActionPending ? "Saving transaction..." : editingTransactionId ? "Save changes" : isBuyCashSelected ? "Save cash deposit" : "Save buy transaction"}</Text>
+                    {isActionFeedbackVisible ? <ActivityIndicator color={colors.primaryActionText} size="small" /> : null}
+                    <Text style={styles.primaryActionText}>{isActionFeedbackVisible ? "Saving transaction..." : editingTransactionId ? "Save changes" : isBuyCashSelected ? "Save cash deposit" : "Save buy transaction"}</Text>
                   </Pressable>
 
                   {editingTransactionId ? (
@@ -1281,7 +1320,7 @@ export default function DashboardScreen() {
                       style={({ pressed }) => [styles.cancelAction, pressed && !isReducedMotionEnabled ? styles.inlineActionPressed : undefined]}
                       accessibilityRole="button"
                       accessibilityLabel="Cancel edit"
-                      disabled={isLocalActionPending}
+                      disabled={isActionFeedbackVisible}
                     >
                       <Text style={styles.cancelActionText}>Cancel edit</Text>
                     </Pressable>
@@ -1449,7 +1488,7 @@ export default function DashboardScreen() {
                         symbol={sellSymbol || "DCDS"}
                         selectedUnit={sellQuantityUnit}
                         onSelect={setSellQuantityUnit}
-                        disabled={isLocalActionPending}
+                        disabled={isActionFeedbackVisible}
                       />
 
                       <FormField
@@ -1480,14 +1519,14 @@ export default function DashboardScreen() {
                     onPress={() => {
                       void handleSaveSellTransaction();
                     }}
-                    style={({ pressed }) => [styles.saveAction, pressed && !isReducedMotionEnabled ? styles.primaryActionPressed : undefined, isLocalActionPending ? styles.saveActionDisabled : undefined]}
+                    style={({ pressed }) => [styles.saveAction, pressed && !isReducedMotionEnabled ? styles.primaryActionPressed : undefined, isActionFeedbackVisible ? styles.saveActionDisabled : undefined]}
                     accessibilityRole="button"
                     accessibilityLabel="Save sell transaction"
                     accessibilityHint={Platform.OS === "web" ? undefined : "Persists this sell entry and updates realized profit or loss."}
-                    disabled={isLocalActionPending}
+                    disabled={isActionFeedbackVisible}
                   >
-                    {isLocalActionPending ? <ActivityIndicator color={colors.primaryActionText} size="small" /> : null}
-                    <Text style={styles.primaryActionText}>{isLocalActionPending ? "Saving transaction..." : isSellCashSelected ? "Save cash withdrawal" : "Save sell transaction"}</Text>
+                    {isActionFeedbackVisible ? <ActivityIndicator color={colors.primaryActionText} size="small" /> : null}
+                    <Text style={styles.primaryActionText}>{isActionFeedbackVisible ? "Saving transaction..." : isSellCashSelected ? "Save cash withdrawal" : "Save sell transaction"}</Text>
                   </Pressable>
 
                   <Pressable
@@ -1498,7 +1537,7 @@ export default function DashboardScreen() {
                     style={({ pressed }) => [styles.cancelAction, pressed && !isReducedMotionEnabled ? styles.inlineActionPressed : undefined]}
                     accessibilityRole="button"
                     accessibilityLabel="Reset sell form"
-                    disabled={isLocalActionPending}
+                    disabled={isActionFeedbackVisible}
                   >
                     <Text style={styles.cancelActionText}>Reset sell form</Text>
                   </Pressable>
@@ -1950,6 +1989,17 @@ function getDaysUntilDate(value: string) {
   return Math.floor((target - today) / (24 * 60 * 60 * 1000));
 }
 
+function getCycleStartDate(maturityDate: string, termMonths: number) {
+  const date = new Date(`${maturityDate}T00:00:00.000Z`);
+
+  if (Number.isNaN(date.getTime())) {
+    return maturityDate;
+  }
+
+  date.setUTCMonth(date.getUTCMonth() - Math.max(0, Math.floor(termMonths)));
+  return date.toISOString().slice(0, 10);
+}
+
 function isRefreshBlockedMessage(message: string) {
   const normalizedMessage = message.toLowerCase();
 
@@ -2246,6 +2296,12 @@ const styles = StyleSheet.create({
     color: colors.primaryActionText,
     ...typography.label
   },
+  refreshActionGlyph: {
+    color: colors.primaryActionText,
+    fontSize: 16,
+    fontWeight: "700",
+    lineHeight: 18
+  },
   retryHint: {
     marginTop: spacing.sm,
     color: colors.textMuted,
@@ -2422,11 +2478,30 @@ const styles = StyleSheet.create({
     ...typography.valueMedium
   },
   cashScheduleList: {
-    gap: spacing.xs
+    gap: spacing.sm
+  },
+  cashScheduleCard: {
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.divider,
+    backgroundColor: colors.surfaceMuted,
+    padding: spacing.md
+  },
+  cashScheduleCardActionable: {
+    borderColor: colors.primaryAction
+  },
+  cashScheduleCardSelected: {
+    borderColor: colors.gainText,
+    backgroundColor: colors.gainSurface
   },
   cashScheduleItem: {
     color: colors.text,
     ...typography.body
+  },
+  cashScheduleMeta: {
+    color: colors.textMuted,
+    marginTop: spacing.xs,
+    ...typography.caption
   },
   cashActionRow: {
     flexDirection: "row",
@@ -2520,6 +2595,22 @@ const styles = StyleSheet.create({
   },
   syncWarningBody: {
     color: colors.textMuted,
+    ...typography.body
+  },
+  actionProgressBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.primaryAction,
+    backgroundColor: colors.surfaceElevated
+  },
+  actionProgressText: {
+    flex: 1,
+    color: colors.text,
     ...typography.body
   },
   recoveryRetryAction: {

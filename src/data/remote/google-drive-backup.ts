@@ -58,6 +58,43 @@ function getGoogleDriveBackupKey(accountId: string) {
 	return `${GOOGLE_DRIVE_BACKUP_NAMESPACE}:${normalizeAccountId(accountId)}:artifact`;
 }
 
+function getArrayLength(value: unknown) {
+	return Array.isArray(value) ? value.length : 0;
+}
+
+function hasMeaningfulHoldings(value: unknown) {
+	if (!Array.isArray(value)) {
+		return false;
+	}
+
+	return value.some((holding) => {
+		if (!holding || typeof holding !== "object") {
+			return false;
+		}
+
+		const candidate = holding as {
+			shares?: unknown;
+			costBasis?: unknown;
+			price?: unknown;
+		};
+
+		return Number(candidate.shares ?? 0) > 0 || Number(candidate.costBasis ?? 0) > 0 || Number(candidate.price ?? 0) > 0;
+	});
+}
+
+function getSnapshotRichness(snapshot: SyncBackupSnapshotArtifact) {
+	const data = snapshot.data ?? {};
+
+	return (
+		Math.max(snapshot.transactionsCount, getArrayLength(data.transactions)) +
+		Math.max(snapshot.sellTransactionsCount, getArrayLength(data.sellTransactions)) +
+		Math.max(snapshot.guardedQueueCount, getArrayLength(data.guardedOfflineQueue)) +
+		Math.max(snapshot.auditRecordsCount, getArrayLength(data.auditRecords)) +
+		Math.max(snapshot.pendingSyncCount, 0) +
+		(hasMeaningfulHoldings(data.holdings) ? 1 : 0)
+	);
+}
+
 export async function readGoogleDriveBackup({
 	accountId,
 	storage = defaultStorage
@@ -94,9 +131,14 @@ export async function writeGoogleDriveSnapshotArtifact({
 	storage = defaultStorage
 }: PersistSnapshotInput) {
 	const existing = await readGoogleDriveBackup({ accountId, storage });
+	const existingRichness = existing ? getSnapshotRichness(existing.snapshot) : 0;
+	const incomingRichness = getSnapshotRichness(snapshot);
+	const snapshotToPersist = existing && existingRichness > incomingRichness && incomingRichness === 0
+		? existing.snapshot
+		: snapshot;
 
 	const payload: GoogleDriveStoredBackup = {
-		snapshot,
+		snapshot: snapshotToPersist,
 		changeLog: existing?.changeLog ?? [],
 		updatedAt: new Date().toISOString()
 	};

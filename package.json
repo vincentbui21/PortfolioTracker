@@ -8,6 +8,10 @@
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",
+    "build:android:preview": "eas build --platform android --profile preview",
+    "build:android:prod": "eas build --platform android --profile production-apk",
+    "build:android:store": "eas build --platform android --profile production",
+    "build:ios:prod": "eas build --platform ios --profile production",
     "test:sync-contract": "tsc --outDir .tmp-sync-contract --module commonjs --target es2020 --moduleResolution node --skipLibCheck src/data/sync-event-contract.ts src/data/sync-event-contract.spec.ts && node .tmp-sync-contract/sync-event-contract.spec.js",
     "test:sync-pipeline": "tsc --outDir .tmp-sync-pipeline --rootDir src --module commonjs --target es2020 --moduleResolution node --skipLibCheck src/data/sync-event-contract.ts src/data/remote/google-drive-backup.ts src/data/remote/google-drive-backup.spec.ts && node .tmp-sync-pipeline/data/remote/google-drive-backup.spec.js"
   },
@@ -15,13 +19,18 @@
     "@expo/vector-icons": "^14.1.0",
     "@react-native-async-storage/async-storage": "^2.1.2",
     "expo": "^53.0.0",
+    "expo-application": "~6.1.5",
     "expo-asset": "~11.1.7",
+    "expo-auth-session": "~6.2.1",
     "expo-constants": "~17.1.8",
+    "expo-crypto": "~14.1.5",
+    "expo-dev-client": "~5.2.4",
     "expo-font": "~13.3.2",
     "expo-linking": "~7.1.7",
     "expo-router": "^5.0.0",
     "expo-secure-store": "~14.2.3",
     "expo-status-bar": "~2.2.3",
+    "expo-web-browser": "~14.2.0",
     "react": "19.0.0",
     "react-dom": "19.0.0",
     "react-native": "0.79.6",
@@ -35,6 +44,7 @@
   },
   "devDependencies": {
     "@types/react": "~19.0.10",
+    "eas-cli": "^18.7.0",
     "typescript": "~5.8.3"
   }
 }

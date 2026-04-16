@@ -1,21 +1,45 @@
 {
   "expo": {
-    "name": "PortfolioTracker",
+    "name": "Portfolio Tracker",
     "slug": "portfolio-tracker",
     "scheme": "portfoliotracker",
     "version": "1.0.0",
     "orientation": "portrait",
+    "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
+    "splash": {
+      "image": "./assets/icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#050816"
+    },
     "plugins": [
       "expo-router",
       "expo-font",
-      "expo-asset"
+      "expo-asset",
+      "expo-web-browser"
     ],
     "experiments": {
       "typedRoutes": true
     },
+    "ios": {
+      "bundleIdentifier": "com.kiet.portfoliotracker",
+      "buildNumber": "1.0.0",
+      "supportsTablet": true
+    },
     "android": {
-      "package": "com.kiet.portfoliotracker"
+      "package": "com.kiet.portfoliotracker",
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#050816"
+      },
+      "edgeToEdgeEnabled": true
+    },
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "8c01f5a7-2975-4730-82ab-3558d27fab13"
+      }
     }
   }
 }
