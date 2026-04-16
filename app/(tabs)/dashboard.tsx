@@ -111,6 +111,17 @@ export default function DashboardScreen() {
     ? pricingStatusMessage
     : null;
   const visibleRefreshError = refreshError && !isRefreshBlockedMessage(refreshError) ? refreshError : null;
+  const selectedAssetValueTimeLabel = useMemo(() => {
+    const relevantHoldings = selectedAssetClassSummary.key === "all"
+      ? holdings
+      : holdings.filter((holding) => getAssetBreakdownKey(holding.symbol) === selectedAssetClassSummary.key);
+    const latestTimestamp = relevantHoldings
+      .map((holding) => holding.pricingUpdatedAt)
+      .filter((timestamp): timestamp is string => Boolean(timestamp))
+      .sort((left, right) => new Date(right).getTime() - new Date(left).getTime())[0] ?? lastUpdatedAt;
+
+    return `${selectedAssetClassSummary.key === "all" ? "Portfolio" : selectedAssetClassSummary.label} value time: ${formatAssetValueTime(latestTimestamp)}`;
+  }, [holdings, lastUpdatedAt, selectedAssetClassSummary.key, selectedAssetClassSummary.label]);
   const investedByAssetType = useMemo(() => {
     const labelByKey = assetClassSummaries.reduce<Record<"funds" | "gold" | "etfs" | "cash", string>>(
       (accumulator, summary) => {
@@ -906,6 +917,7 @@ export default function DashboardScreen() {
                         {formatCurrencyNumber(selectedAssetClassSummary.key === "cash" ? cashPositionSummary.currentValue : selectedAssetClassSummary.value)}
                         <Text style={styles.assetMetricCurrency}> ₫</Text>
                       </MoneyText>
+                      <Text style={styles.assetMetricTimestamp}>{selectedAssetValueTimeLabel}</Text>
                     </View>
 
                     <View style={styles.assetMetric}>
@@ -1569,6 +1581,27 @@ function formatRefreshTime(value: string) {
   }
 
   return `Updated ${date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`;
+}
+
+function formatAssetValueTime(value?: string | null) {
+  if (!value) {
+    return "Awaiting refresh";
+  }
+
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) {
+    return "Awaiting refresh";
+  }
+
+  const dateLabel = date.toLocaleDateString("vi-VN");
+  const hasClockTime = date.getHours() !== 0 || date.getMinutes() !== 0;
+
+  if (!hasClockTime) {
+    return dateLabel;
+  }
+
+  return `${dateLabel} • ${date.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })}`;
 }
 
 function formatCurrencySigned(value: number) {
@@ -2470,6 +2503,11 @@ const styles = StyleSheet.create({
   assetMetricLabel: {
     color: colors.textMuted,
     marginBottom: spacing.xs,
+    ...typography.caption
+  },
+  assetMetricTimestamp: {
+    color: colors.textMuted,
+    marginTop: spacing.xs,
     ...typography.caption
   },
   assetMetricValue: {

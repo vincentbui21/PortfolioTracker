@@ -201,6 +201,10 @@ export default function HoldingsScreen() {
           const cashTimeValue = cashPositionSummary.nextMaturityDate
             ? formatDisplayDate(cashPositionSummary.nextMaturityDate)
             : "No active term";
+          const valueTimeLabel = getValueTimeLabel(
+            holding.symbol === "GOLD" ? "Gold" : holding.symbol,
+            holding.pricingUpdatedAt ?? lastUpdatedAt
+          );
 
           return (
             <GlassCard
@@ -209,8 +213,8 @@ export default function HoldingsScreen() {
               accessible
               accessibilityRole="summary"
               accessibilityLabel={isCashHolding
-                ? `${holding.symbol} ${holding.name}. Allocation ${holding.allocation.toFixed(1)} percent. Total ${formatCurrencyValue(cashPositionSummary.currentValue)}. Estimated return ${formatCurrencyValue(cashPositionSummary.estimatedProfit)}. ${cashPositionSummary.nextMaturityDate ? `Next maturity ${formatDisplayDate(cashPositionSummary.nextMaturityDate)}.` : "No active term."}`
-                : `${holding.symbol} ${holding.name}. ${pricingStatusLabel} ${holding.symbol === "DCDS" ? "daily NAV" : "pricing"}. Allocation ${holding.allocation.toFixed(1)} percent. ${latestPriceLabel} ${latestPriceValue}. Position value ${formatCurrencyValue(marketValue)}.${periodChangePercent === null ? " Historical change unavailable." : ` ${selectedInterval} change ${formatPercentSigned(periodChangePercent)}.`}`}
+                ? `${holding.symbol} ${holding.name}. Allocation ${holding.allocation.toFixed(1)} percent. Total ${formatCurrencyValue(cashPositionSummary.currentValue)}. Estimated return ${formatCurrencyValue(cashPositionSummary.estimatedProfit)}. ${valueTimeLabel}. ${cashPositionSummary.nextMaturityDate ? `Next maturity ${formatDisplayDate(cashPositionSummary.nextMaturityDate)}.` : "No active term."}`
+                : `${holding.symbol} ${holding.name}. ${pricingStatusLabel} ${holding.symbol === "DCDS" ? "daily NAV" : "pricing"}. Allocation ${holding.allocation.toFixed(1)} percent. ${latestPriceLabel} ${latestPriceValue}. ${valueTimeLabel}. Position value ${formatCurrencyValue(marketValue)}.${periodChangePercent === null ? " Historical change unavailable." : ` ${selectedInterval} change ${formatPercentSigned(periodChangePercent)}.`}`}
               accessibilityHint="Holding summary card with pricing and simplified position metrics."
             >
               <View style={styles.cardHeader}>
@@ -235,7 +239,7 @@ export default function HoldingsScreen() {
 
               {isCashHolding ? (
                 <View style={styles.metricsStack}>
-                  <Metric label="Total" value={formatCurrencyValue(cashPositionSummary.currentValue)} tone="default" featured />
+                  <Metric label="Total" value={formatCurrencyValue(cashPositionSummary.currentValue)} tone="default" featured meta={valueTimeLabel} />
                   {cashPositionSummary.maturitySchedule.length > 0 ? cashPositionSummary.maturitySchedule.map((line) => (
                     <Metric
                       key={`${line.lotId}-${line.maturityDate}`}
@@ -264,7 +268,7 @@ export default function HoldingsScreen() {
                   </View>
 
                   <View style={styles.metricsStack}>
-                    <Metric label={latestPriceLabel} value={latestPriceValue} tone="default" featured />
+                    <Metric label={latestPriceLabel} value={latestPriceValue} tone="default" featured meta={valueTimeLabel} />
                     <View style={[styles.metricsRow, isTablet && styles.metricsRowTablet]}>
                       <Metric
                         label={quantityMetricLabel}
@@ -465,7 +469,8 @@ function Metric({
   compact = false,
   featured = false,
   onPress,
-  accessibilityHint
+  accessibilityHint,
+  meta
 }: {
   label: string;
   value: string;
@@ -474,6 +479,7 @@ function Metric({
   featured?: boolean;
   onPress?: () => void;
   accessibilityHint?: string;
+  meta?: string;
 }) {
   const content = (
     <>
@@ -488,6 +494,7 @@ function Metric({
       >
         {renderMetricValue(value)}
       </MoneyText>
+      {meta ? <Text style={styles.metricMeta}>{meta}</Text> : null}
     </>
   );
 
@@ -537,6 +544,31 @@ function getCycleStartDate(maturityDate: string, termMonths: number) {
 
   date.setMonth(date.getMonth() - Math.max(0, Math.floor(termMonths)));
   return date.toISOString().slice(0, 10);
+}
+
+function formatValueTime(value?: string | null) {
+  if (!value) {
+    return "Awaiting refresh";
+  }
+
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) {
+    return "Awaiting refresh";
+  }
+
+  const dateLabel = date.toLocaleDateString("vi-VN");
+  const hasClockTime = date.getHours() !== 0 || date.getMinutes() !== 0;
+
+  if (!hasClockTime) {
+    return dateLabel;
+  }
+
+  return `${dateLabel} • ${date.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })}`;
+}
+
+function getValueTimeLabel(assetLabel: string, value?: string | null) {
+  return `${assetLabel} value time: ${formatValueTime(value)}`;
 }
 
 function renderMetricValue(value: string) {
@@ -1028,6 +1060,11 @@ const styles = StyleSheet.create({
   },
   metricValueCompact: {
     flexShrink: 1
+  },
+  metricMeta: {
+    color: colors.textMuted,
+    marginTop: spacing.xs,
+    ...typography.caption
   },
   goldUnitPickerFloating: {
     position: "absolute",
