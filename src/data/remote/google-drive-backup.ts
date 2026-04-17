@@ -82,6 +82,30 @@ function hasMeaningfulHoldings(value: unknown) {
 	});
 }
 
+function toSafeCount(value: unknown) {
+	const numericValue = Number(value);
+
+	if (!Number.isFinite(numericValue) || numericValue < 0) {
+		return 0;
+	}
+
+	return Math.floor(numericValue);
+}
+
+function normalizeSnapshotArtifact(snapshot: SyncBackupSnapshotArtifact): SyncBackupSnapshotArtifact {
+	const data = (snapshot.data && typeof snapshot.data === "object" ? snapshot.data : {}) as Record<string, unknown>;
+
+	return {
+		...snapshot,
+		data,
+		pendingSyncCount: Math.max(toSafeCount(snapshot.pendingSyncCount), toSafeCount(data.pendingSyncCount)),
+		transactionsCount: Math.max(toSafeCount(snapshot.transactionsCount), getArrayLength(data.transactions)),
+		sellTransactionsCount: Math.max(toSafeCount(snapshot.sellTransactionsCount), getArrayLength(data.sellTransactions)),
+		guardedQueueCount: Math.max(toSafeCount(snapshot.guardedQueueCount), getArrayLength(data.guardedOfflineQueue)),
+		auditRecordsCount: Math.max(toSafeCount(snapshot.auditRecordsCount), getArrayLength(data.auditRecords))
+	};
+}
+
 function getSnapshotRichness(snapshot: SyncBackupSnapshotArtifact) {
 	const data = snapshot.data ?? {};
 
@@ -116,7 +140,7 @@ export async function readGoogleDriveBackup({
 		}
 
 		return {
-			snapshot: parsed.snapshot,
+			snapshot: normalizeSnapshotArtifact(parsed.snapshot as SyncBackupSnapshotArtifact),
 			changeLog: parsed.changeLog,
 			updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : new Date().toISOString()
 		};
@@ -131,11 +155,12 @@ export async function writeGoogleDriveSnapshotArtifact({
 	storage = defaultStorage
 }: PersistSnapshotInput) {
 	const existing = await readGoogleDriveBackup({ accountId, storage });
+	const incomingSnapshot = normalizeSnapshotArtifact(snapshot);
 	const existingRichness = existing ? getSnapshotRichness(existing.snapshot) : 0;
-	const incomingRichness = getSnapshotRichness(snapshot);
+	const incomingRichness = getSnapshotRichness(incomingSnapshot);
 	const snapshotToPersist = existing && existingRichness > incomingRichness && incomingRichness === 0
 		? existing.snapshot
-		: snapshot;
+		: incomingSnapshot;
 
 	const payload: GoogleDriveStoredBackup = {
 		snapshot: snapshotToPersist,
@@ -155,7 +180,7 @@ export async function appendGoogleDriveChangeLog({
 	maxEntries = 500
 }: AppendChangeLogInput) {
 	const existing = await readGoogleDriveBackup({ accountId, storage });
-	const snapshot = existing?.snapshot ?? {
+	const snapshot = normalizeSnapshotArtifact(existing?.snapshot ?? {
 		accountId,
 		capturedAt: new Date().toISOString(),
 		portfolioName: "Unknown portfolio",
@@ -166,7 +191,7 @@ export async function appendGoogleDriveChangeLog({
 		guardedQueueCount: 0,
 		auditRecordsCount: 0,
 		data: {}
-	};
+	});
 	const nextChangeLog = [...(existing?.changeLog ?? []), event].slice(-maxEntries);
 	const payload: GoogleDriveStoredBackup = {
 		snapshot,

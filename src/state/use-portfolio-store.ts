@@ -2493,13 +2493,13 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 			}
 
 			const integrity = verifyRestoreSnapshotIntegrity(artifacts);
-			const metadataIssues = googleDriveBackup
+			const metadataWarnings = googleDriveBackup
 				? verifyGoogleDriveBackupMetadata({
 					backup: googleDriveBackup,
-					snapshot: artifacts
+					snapshot: googleDriveSnapshot ?? artifacts
 				})
 				: [];
-			const integrityIssues = [...integrity.issues, ...metadataIssues];
+			const integrityIssues = [...integrity.issues];
 
 			if (integrityIssues.length > 0) {
 				const restoreFailedNotification = createCriticalSyncNotification({
@@ -2585,12 +2585,16 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 					pendingSyncCount: integrity.recomputedPendingSyncCount,
 					lastUpdatedAt: artifacts.lastUpdatedAt,
 					isDataStale: integrity.recomputedPendingSyncCount > 0,
-					sessionGuardMessage: null,
+					sessionGuardMessage: metadataWarnings.length > 0
+						? "Restore completed. Cloud backup metadata was normalized automatically."
+						: null,
 					refreshError: null,
 					activities: nextMilestoneAlerts.activities,
 					pricingStatusMessage: conflictOutcome?.conflictDetected
 						? conflictOutcome.summary
-						: state.pricingStatusMessage,
+						: metadataWarnings.length > 0
+							? "Cloud backup metadata was out of date and was normalized during restore."
+							: state.pricingStatusMessage,
 					criticalSyncNotifications: nextMilestoneAlerts.criticalSyncNotifications,
 					milestoneAlertState: nextMilestoneAlerts.milestoneAlertState
 				};

@@ -125,6 +125,31 @@ async function run() {
 		4,
 		"Existing transaction metadata should be preserved when the incoming snapshot is empty."
 	);
+
+	await writeGoogleDriveSnapshotArtifact({
+		accountId: "metadata-healing",
+		storage,
+		snapshot: {
+			accountId: "metadata-healing",
+			capturedAt: "2026-04-16T00:00:00.000Z",
+			portfolioName: "Metadata drift",
+			lastUpdatedAt: "2026-04-16T00:00:00.000Z",
+			pendingSyncCount: 0,
+			transactionsCount: 0,
+			sellTransactionsCount: 0,
+			guardedQueueCount: 0,
+			auditRecordsCount: 0,
+			data: {
+				transactions: [{ id: "buy-1" }, { id: "buy-2" }],
+				auditRecords: [{ id: "audit-1" }]
+			}
+		}
+	});
+
+	const repairedBackup = await readGoogleDriveBackup({ accountId: "metadata-healing", storage });
+
+	expectEqual(repairedBackup?.snapshot.transactionsCount, 2, "Stored backup should heal stale transaction metadata using the snapshot payload.");
+	expectEqual(repairedBackup?.snapshot.auditRecordsCount, 1, "Stored backup should heal stale audit metadata using the snapshot payload.");
 	expectEqual(backup?.changeLog.length, 4, "Append-only change log should store all lifecycle updates.");
 	expectEqual(backup?.changeLog[0].status, "pending", "Change log should preserve append order.");
 	expectEqual(backup?.changeLog[3].status, "failed", "Change log should include failed status events.");

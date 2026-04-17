@@ -1,10 +1,12 @@
-import { useState } from "react";
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
+import { useIsFocused } from "@react-navigation/native";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { ActivityIndicator, Animated, Easing, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 
 import { FeedbackModal } from "@/src/components/feedback-modal";
 import { Screen } from "@/src/components/screen";
 import { GlassCard } from "@/src/components/glass-card";
 import { TrustStrip } from "@/src/components/trust-strip";
+import { useReducedMotion } from "@/src/hooks/use-reduced-motion";
 import { usePortfolioStore } from "@/src/state/use-portfolio-store";
 import { breakpoints, colors, radius, spacing, touchTargets, typography } from "@/src/theme/design-tokens";
 
@@ -12,6 +14,7 @@ import { breakpoints, colors, radius, spacing, touchTargets, typography } from "
 export default function SettingsScreen() {
   const { width } = useWindowDimensions();
   const isExpanded = width >= breakpoints.expanded;
+  const isReducedMotionEnabled = useReducedMotion();
   const authSession = usePortfolioStore((state) => state.authSession);
   const sessionGuardMessage = usePortfolioStore((state) => state.sessionGuardMessage);
   const notificationPreferences = usePortfolioStore((state) => state.notificationPreferences);
@@ -124,11 +127,22 @@ export default function SettingsScreen() {
       eyebrow="Settings"
       title="Controls"
       subtitle="Manage cloud backup and notification preferences."
+      showHeader={false}
     >
       <ScrollView contentContainerStyle={[styles.content, isExpanded && styles.contentExpanded]} showsVerticalScrollIndicator={false}>
-        <TrustStrip />
+        <AnimatedSection trigger={`trust-${authSession?.accountId ?? "guest"}`} isReducedMotionEnabled={isReducedMotionEnabled}>
+          <TrustStrip />
+        </AnimatedSection>
+        <AnimatedSection trigger={`header-${notificationPreferences.permission}`} delayMs={60} isReducedMotionEnabled={isReducedMotionEnabled}>
+          <View style={styles.pageHeader}>
+            <Text style={styles.pageEyebrow}>Settings</Text>
+            <Text style={styles.pageTitle}>Controls</Text>
+            <Text style={styles.pageSubtitle}>Manage cloud backup and notification preferences.</Text>
+          </View>
+        </AnimatedSection>
 
-        <GlassCard
+        <AnimatedSection trigger={`cloud-${pendingCloudAction ?? "idle"}-${authSession?.accountId ?? "guest"}`} delayMs={140} isReducedMotionEnabled={isReducedMotionEnabled}>
+          <GlassCard
           style={styles.card}
           accessible
           accessibilityRole="summary"
@@ -188,9 +202,11 @@ export default function SettingsScreen() {
 
           {cloudBackupFeedback ? <Text style={styles.feedbackText}>{cloudBackupFeedback}</Text> : null}
           {sessionGuardMessage ? <Text style={styles.feedbackText}>{sessionGuardMessage}</Text> : null}
-        </GlassCard>
+          </GlassCard>
+        </AnimatedSection>
 
-        <GlassCard
+        <AnimatedSection trigger={`notifications-${notificationPreferences.permission}-${notificationPreferences.preferenceEnabled ? "on" : "off"}`} delayMs={220} isReducedMotionEnabled={isReducedMotionEnabled}>
+          <GlassCard
           style={styles.card}
           accessible
           accessibilityRole="summary"
@@ -290,7 +306,8 @@ export default function SettingsScreen() {
           </View>
 
           {notificationFeedback ? <Text style={styles.feedbackText}>{notificationFeedback}</Text> : null}
-        </GlassCard>
+          </GlassCard>
+        </AnimatedSection>
         <FeedbackModal
           visible={Boolean(cloudActionDialog)}
           title={cloudActionDialog?.title ?? "Cloud backup"}
@@ -304,10 +321,101 @@ export default function SettingsScreen() {
   );
 }
 
+function AnimatedSection({
+  children,
+  trigger,
+  delayMs = 0,
+  durationMs = 520,
+  isReducedMotionEnabled
+}: {
+  children: ReactNode;
+  trigger: string | number;
+  delayMs?: number;
+  durationMs?: number;
+  isReducedMotionEnabled: boolean;
+}) {
+  const progress = useSettleMotion(trigger, isReducedMotionEnabled, {
+    delayMs,
+    durationMs,
+    fromValue: 0
+  });
+
+  return <Animated.View style={getSectionRevealStyle(progress)}>{children}</Animated.View>;
+}
+
+function useSettleMotion(
+  trigger: string | number,
+  isReducedMotionEnabled: boolean,
+  options?: {
+    delayMs?: number;
+    durationMs?: number;
+    fromValue?: number;
+  }
+) {
+  const isFocused = useIsFocused();
+  const progress = useMemo(() => new Animated.Value(1), []);
+  const delayMs = options?.delayMs ?? 0;
+  const durationMs = options?.durationMs ?? 420;
+  const fromValue = options?.fromValue ?? 0;
+
+  useEffect(() => {
+    if (!isFocused) {
+      return;
+    }
+
+    if (isReducedMotionEnabled) {
+      progress.setValue(1);
+      return;
+    }
+
+    progress.stopAnimation();
+    progress.setValue(fromValue);
+    Animated.timing(progress, {
+      toValue: 1,
+      duration: durationMs,
+      delay: delayMs,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: Platform.OS !== "web"
+    }).start();
+
+    return () => {
+      progress.stopAnimation();
+    };
+  }, [delayMs, durationMs, fromValue, isFocused, isReducedMotionEnabled, progress, trigger]);
+
+  return progress;
+}
+
+function getSectionRevealStyle(progress: Animated.Value) {
+  return {
+    opacity: progress.interpolate({ inputRange: [0, 1], outputRange: [0, 1] }),
+    transform: [
+      { translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [18, 0] }) },
+      { scale: progress.interpolate({ inputRange: [0, 1], outputRange: [0.985, 1] }) }
+    ]
+  };
+}
+
 const styles = StyleSheet.create({
   content: {
     gap: spacing.md,
     paddingBottom: spacing.xxl
+  },
+  pageHeader: {
+    gap: spacing.xs
+  },
+  pageEyebrow: {
+    color: colors.primaryAction,
+    ...typography.eyebrow
+  },
+  pageTitle: {
+    color: colors.text,
+    ...typography.title
+  },
+  pageSubtitle: {
+    color: colors.textMuted,
+    maxWidth: 360,
+    ...typography.body
   },
   contentExpanded: {
     paddingBottom: spacing.xxxl

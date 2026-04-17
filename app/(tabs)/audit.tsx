@@ -1,14 +1,18 @@
-import { useState } from "react";
-import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
+import { useIsFocused } from "@react-navigation/native";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { Animated, Easing, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
 
 import { Screen } from "@/src/components/screen";
 import { GlassCard } from "@/src/components/glass-card";
 import { ActivitySkeleton } from "@/src/components/loading-states";
 import { QuantityUnitSelector } from "@/src/components/quantity-unit-selector";
 import { TrustStrip } from "@/src/components/trust-strip";
+import { useReducedMotion } from "@/src/hooks/use-reduced-motion";
 import { usePortfolioStore } from "@/src/state/use-portfolio-store";
 import { breakpoints, colors, radius, spacing, typography } from "@/src/theme/design-tokens";
 import { convertFromBaseQuantity, formatQuantityForDisplay, getDefaultQuantityUnit, getQuantityUnitLabel, type QuantityUnit } from "@/src/data/asset-units";
+
+const INITIAL_AUDIT_VISIBLE_COUNT = 3;
 
 export default function AuditScreen() {
   const transactions = usePortfolioStore((state) => state.transactions);
@@ -21,9 +25,12 @@ export default function AuditScreen() {
   const { width } = useWindowDimensions();
   const isTablet = width >= breakpoints.tablet;
   const isExpanded = width >= breakpoints.expanded;
+  const isReducedMotionEnabled = useReducedMotion();
 
   const [feedback, setFeedback] = useState<string | null>(null);
   const [editingTransactionId, setEditingTransactionId] = useState<string | null>(null);
+  const [isAuditTrailExpanded, setIsAuditTrailExpanded] = useState(false);
+  const [visibleAuditCount, setVisibleAuditCount] = useState(INITIAL_AUDIT_VISIBLE_COUNT);
   const [buyQuantityUnit, setBuyQuantityUnit] = useState<QuantityUnit>(getDefaultQuantityUnit("DCDS"));
   const [buyQuantity, setBuyQuantity] = useState("");
   const [buyInvestedAmount, setBuyInvestedAmount] = useState("");
@@ -95,6 +102,8 @@ export default function AuditScreen() {
     closeEditModal();
   }
 
+  const visibleAuditRecords = auditRecords.slice(0, visibleAuditCount);
+
   if (isLoading) {
     return (
       <Screen eyebrow="Audit" title="Audit & history" subtitle="A dedicated place for transaction history and valuation changes.">
@@ -108,17 +117,30 @@ export default function AuditScreen() {
       eyebrow="Audit"
       title="Audit & history"
       subtitle="Review buys, sells, and valuation-relevant changes in one clean place."
+      showHeader={false}
     >
       <ScrollView contentContainerStyle={[styles.content, isExpanded && styles.contentExpanded]} showsVerticalScrollIndicator={false}>
-        <TrustStrip />
+        <AnimatedSection trigger={`trust-${transactions.length}-${sellTransactions.length}`} isReducedMotionEnabled={isReducedMotionEnabled}>
+          <TrustStrip />
+        </AnimatedSection>
+        <AnimatedSection trigger={`header-${auditRecords.length}`} delayMs={60} isReducedMotionEnabled={isReducedMotionEnabled}>
+          <View style={styles.pageHeader}>
+            <Text style={styles.pageEyebrow}>Audit</Text>
+            <Text style={styles.pageTitle}>Audit & history</Text>
+            <Text style={styles.pageSubtitle}>Review buys, sells, and valuation-relevant changes in one clean place.</Text>
+          </View>
+        </AnimatedSection>
 
         {feedback ? (
-          <GlassCard style={styles.feedbackCard}>
-            <Text style={styles.feedbackText}>{feedback}</Text>
-          </GlassCard>
+          <AnimatedSection trigger={`feedback-${feedback}`} delayMs={110} isReducedMotionEnabled={isReducedMotionEnabled}>
+            <GlassCard style={styles.feedbackCard}>
+              <Text style={styles.feedbackText}>{feedback}</Text>
+            </GlassCard>
+          </AnimatedSection>
         ) : null}
 
-        <GlassCard style={[styles.card, isTablet && styles.cardTablet]}>
+        <AnimatedSection trigger={`buy-history-${transactions.length}`} delayMs={150} isReducedMotionEnabled={isReducedMotionEnabled}>
+          <GlassCard style={[styles.card, isTablet && styles.cardTablet]}>
           <Text style={styles.sectionTitle}>Buy history</Text>
           {transactions.length === 0 ? (
             <Text style={styles.emptyText}>No buy transactions recorded yet.</Text>
@@ -199,41 +221,90 @@ export default function AuditScreen() {
         </GlassCard>
 
         <GlassCard style={[styles.card, isTablet && styles.cardTablet]}>
-          <Text style={styles.sectionTitle}>Audit trail</Text>
-          <Text style={styles.intro}>Valuation-relevant changes are listed newest first.</Text>
-          {auditRecords.length === 0 ? (
-            <Text style={styles.emptyText}>No audit records yet.</Text>
-          ) : (
-            <View style={styles.list}>
-              {auditRecords.map((record) => (
-                <View key={record.id} style={styles.auditRow}>
-                  <View style={styles.rowHeader}>
-                    <View style={styles.auditOperationBadge}>
-                      <Text style={styles.auditOperationBadgeText}>{record.operation.toUpperCase()}</Text>
-                    </View>
-                    <Text style={styles.timestamp}>{formatAuditTime(record.timestamp)}</Text>
-                  </View>
+          <View style={styles.sectionHeaderRow}>
+            <Text style={styles.sectionTitle}>Audit trail</Text>
+            <Pressable
+              onPress={() => {
+                setIsAuditTrailExpanded((current) => {
+                  const next = !current;
+                  if (!next) {
+                    setVisibleAuditCount(INITIAL_AUDIT_VISIBLE_COUNT);
+                  }
+                  return next;
+                });
+              }}
+              style={({ pressed }) => [styles.auditToggleButton, pressed ? styles.actionPressed : undefined]}
+              accessibilityRole="button"
+              accessibilityLabel={isAuditTrailExpanded ? "Collapse audit trail" : "Expand audit trail"}
+            >
+              <Text style={styles.auditToggleButtonText}>{isAuditTrailExpanded ? "Hide ▲" : "Show ▼"}</Text>
+            </Pressable>
+          </View>
 
-                  <Text style={styles.rowTitle}>{record.summary}</Text>
-                  <Text style={styles.rowDetail}>{formatAuditDeltaSummary(record)}</Text>
+          <Text style={styles.intro}>
+            {isAuditTrailExpanded
+              ? "Valuation-relevant changes are listed newest first."
+              : "Open the dropdown to review recent valuation changes."}
+          </Text>
 
-                  {record.operation === "sell" ? (
-                    <View style={styles.snapshotStack}>
-                      <View style={styles.snapshotBlock}>
-                        <Text style={styles.snapshotLabel}>Pre-sell snapshot</Text>
-                        <Text style={styles.snapshotValue}>{formatPositionSnapshot(record.beforePosition)}</Text>
+          {isAuditTrailExpanded ? (
+            auditRecords.length === 0 ? (
+              <Text style={styles.emptyText}>No audit records yet.</Text>
+            ) : (
+              <>
+                <View style={styles.list}>
+                  {visibleAuditRecords.map((record) => (
+                    <View key={record.id} style={styles.auditRow}>
+                      <View style={styles.rowHeader}>
+                        <View style={styles.auditOperationBadge}>
+                          <Text style={styles.auditOperationBadgeText}>{record.operation.toUpperCase()}</Text>
+                        </View>
+                        <Text style={styles.timestamp}>{formatAuditTime(record.timestamp)}</Text>
                       </View>
-                      <View style={styles.snapshotBlock}>
-                        <Text style={styles.snapshotLabel}>Post-sell snapshot</Text>
-                        <Text style={styles.snapshotValue}>{formatPositionSnapshot(record.afterPosition)}</Text>
-                      </View>
+
+                      <Text style={styles.rowTitle}>{record.summary}</Text>
+                      <Text style={styles.rowDetail}>{formatAuditDeltaSummary(record)}</Text>
+
+                      {record.operation === "sell" ? (
+                        <View style={styles.snapshotStack}>
+                          <View style={styles.snapshotBlock}>
+                            <Text style={styles.snapshotLabel}>Pre-sell snapshot</Text>
+                            <Text style={styles.snapshotValue}>{formatPositionSnapshot(record.beforePosition)}</Text>
+                          </View>
+                          <View style={styles.snapshotBlock}>
+                            <Text style={styles.snapshotLabel}>Post-sell snapshot</Text>
+                            <Text style={styles.snapshotValue}>{formatPositionSnapshot(record.afterPosition)}</Text>
+                          </View>
+                        </View>
+                      ) : null}
                     </View>
-                  ) : null}
+                  ))}
                 </View>
-              ))}
-            </View>
-          )}
-        </GlassCard>
+
+                {auditRecords.length > visibleAuditCount ? (
+                  <Pressable
+                    onPress={() => setVisibleAuditCount((current) => Math.min(current + 3, auditRecords.length))}
+                    style={({ pressed }) => [styles.auditMoreButton, pressed ? styles.actionPressed : undefined]}
+                    accessibilityRole="button"
+                    accessibilityLabel="Show more audit records"
+                  >
+                    <Text style={styles.auditMoreButtonText}>Show more</Text>
+                  </Pressable>
+                ) : auditRecords.length > INITIAL_AUDIT_VISIBLE_COUNT ? (
+                  <Pressable
+                    onPress={() => setVisibleAuditCount(INITIAL_AUDIT_VISIBLE_COUNT)}
+                    style={({ pressed }) => [styles.auditMoreButton, pressed ? styles.actionPressed : undefined]}
+                    accessibilityRole="button"
+                    accessibilityLabel="Show fewer audit records"
+                  >
+                    <Text style={styles.auditMoreButtonText}>Show less</Text>
+                  </Pressable>
+                ) : null}
+              </>
+            )
+          ) : null}
+          </GlassCard>
+        </AnimatedSection>
       </ScrollView>
 
       <Modal transparent animationType="fade" visible={Boolean(editingTransactionId)} onRequestClose={closeEditModal}>
@@ -320,6 +391,81 @@ export default function AuditScreen() {
       </Modal>
     </Screen>
   );
+}
+
+function AnimatedSection({
+  children,
+  trigger,
+  delayMs = 0,
+  durationMs = 520,
+  isReducedMotionEnabled
+}: {
+  children: ReactNode;
+  trigger: string | number;
+  delayMs?: number;
+  durationMs?: number;
+  isReducedMotionEnabled: boolean;
+}) {
+  const progress = useSettleMotion(trigger, isReducedMotionEnabled, {
+    delayMs,
+    durationMs,
+    fromValue: 0
+  });
+
+  return <Animated.View style={getSectionRevealStyle(progress)}>{children}</Animated.View>;
+}
+
+function useSettleMotion(
+  trigger: string | number,
+  isReducedMotionEnabled: boolean,
+  options?: {
+    delayMs?: number;
+    durationMs?: number;
+    fromValue?: number;
+  }
+) {
+  const isFocused = useIsFocused();
+  const progress = useMemo(() => new Animated.Value(1), []);
+  const delayMs = options?.delayMs ?? 0;
+  const durationMs = options?.durationMs ?? 420;
+  const fromValue = options?.fromValue ?? 0;
+
+  useEffect(() => {
+    if (!isFocused) {
+      return;
+    }
+
+    if (isReducedMotionEnabled) {
+      progress.setValue(1);
+      return;
+    }
+
+    progress.stopAnimation();
+    progress.setValue(fromValue);
+    Animated.timing(progress, {
+      toValue: 1,
+      duration: durationMs,
+      delay: delayMs,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: Platform.OS !== "web"
+    }).start();
+
+    return () => {
+      progress.stopAnimation();
+    };
+  }, [delayMs, durationMs, fromValue, isFocused, isReducedMotionEnabled, progress, trigger]);
+
+  return progress;
+}
+
+function getSectionRevealStyle(progress: Animated.Value) {
+  return {
+    opacity: progress.interpolate({ inputRange: [0, 1], outputRange: [0, 1] }),
+    transform: [
+      { translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [18, 0] }) },
+      { scale: progress.interpolate({ inputRange: [0, 1], outputRange: [0.985, 1] }) }
+    ]
+  };
 }
 
 function formatAuditTime(value: string) {
@@ -449,6 +595,22 @@ const styles = StyleSheet.create({
     gap: spacing.md,
     paddingBottom: spacing.xxl
   },
+  pageHeader: {
+    gap: spacing.xs
+  },
+  pageEyebrow: {
+    color: colors.primaryAction,
+    ...typography.eyebrow
+  },
+  pageTitle: {
+    color: colors.text,
+    ...typography.title
+  },
+  pageSubtitle: {
+    color: colors.textMuted,
+    maxWidth: 360,
+    ...typography.body
+  },
   contentExpanded: {
     paddingBottom: spacing.xxxl
   },
@@ -466,10 +628,31 @@ const styles = StyleSheet.create({
     color: colors.text,
     ...typography.body
   },
+  sectionHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: spacing.sm,
+    marginBottom: spacing.sm
+  },
   sectionTitle: {
     color: colors.text,
-    marginBottom: spacing.sm,
-    ...typography.section
+    ...typography.section,
+    flex: 1
+  },
+  auditToggleButton: {
+    minHeight: 36,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surfaceMuted,
+    paddingHorizontal: spacing.md,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  auditToggleButtonText: {
+    color: colors.text,
+    ...typography.label
   },
   intro: {
     color: colors.textMuted,
@@ -494,6 +677,20 @@ const styles = StyleSheet.create({
     paddingBottom: spacing.md,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: colors.divider
+  },
+  auditMoreButton: {
+    minHeight: 40,
+    marginTop: spacing.sm,
+    alignSelf: "flex-start",
+    borderRadius: radius.pill,
+    backgroundColor: colors.primaryAction,
+    paddingHorizontal: spacing.md,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  auditMoreButtonText: {
+    color: colors.primaryActionText,
+    ...typography.label
   },
   rowHeader: {
     flexDirection: "row",

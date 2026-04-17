@@ -1,4 +1,5 @@
-﻿import { ReactNode, useEffect, useMemo, useRef, useState } from "react";
+﻿import { useIsFocused } from "@react-navigation/native";
+import { ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "expo-router";
 
 import { Screen } from "@/src/components/screen";
@@ -76,8 +77,11 @@ export default function DashboardScreen() {
   const isExpanded = width >= breakpoints.expanded;
   const selectedAssetClassSummary = assetClassSummaries.find((summary) => summary.key === selectedAssetClass) ?? assetClassSummaries[0];
   const allocationSegments = useMemo(() => createAllocationSegments(assetClassSummaries, selectedAssetClass), [assetClassSummaries, selectedAssetClass]);
-  const assetContextMotion = useSettleMotion(selectedAssetClass, isReducedMotionEnabled);
-  const chartRevealMotion = useSettleMotion(`${selectedAssetClass}-${allocationSegments.length}`, isReducedMotionEnabled);
+  const assetContextMotion = useSettleMotion(selectedAssetClass, isReducedMotionEnabled, {
+    durationMs: 260,
+    fromValue: 0.88
+  });
+  const chartRevealMotion = useSettleMotion(`allocation-${allocationSegments.length}-${holdingsCount}`, isReducedMotionEnabled);
   const transactionListMotionTrigger = useMemo(
     () => transactions.map((transaction) => `${transaction.id}:${transaction.syncStatus ?? "synced"}`).join("|"),
     [transactions]
@@ -884,7 +888,7 @@ export default function DashboardScreen() {
             </Modal>
 
             <AnimatedSection
-              trigger={`asset-tabs-${selectedAssetClass}-${holdingsCount}`}
+              trigger={`asset-tabs-${holdingsCount}`}
               delayMs={150}
               isReducedMotionEnabled={isReducedMotionEnabled}
             >
@@ -2124,17 +2128,23 @@ function useSettleMotion(
     fromValue?: number;
   }
 ) {
+  const isFocused = useIsFocused();
   const progress = useMemo(() => new Animated.Value(1), []);
   const delayMs = options?.delayMs ?? 0;
   const durationMs = options?.durationMs ?? 420;
   const fromValue = options?.fromValue ?? 0;
 
   useEffect(() => {
+    if (!isFocused) {
+      return;
+    }
+
     if (isReducedMotionEnabled) {
       progress.setValue(1);
       return;
     }
 
+    progress.stopAnimation();
     progress.setValue(fromValue);
     Animated.timing(progress, {
       toValue: 1,
@@ -2143,7 +2153,11 @@ function useSettleMotion(
       easing: Easing.out(Easing.cubic),
       useNativeDriver: Platform.OS !== "web"
     }).start();
-  }, [delayMs, durationMs, fromValue, trigger, isReducedMotionEnabled, progress]);
+
+    return () => {
+      progress.stopAnimation();
+    };
+  }, [delayMs, durationMs, fromValue, trigger, isFocused, isReducedMotionEnabled, progress]);
 
   return progress;
 }

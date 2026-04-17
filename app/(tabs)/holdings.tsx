@@ -1,9 +1,10 @@
+import { useIsFocused } from "@react-navigation/native";
+
 import { Screen } from "@/src/components/screen";
 import { GlassCard } from "@/src/components/glass-card";
 import { HoldingsSkeleton } from "@/src/components/loading-states";
 import { MoneyText } from "@/src/components/money-text";
 import { TrustStrip } from "@/src/components/trust-strip";
-import { FeedbackModal } from "@/src/components/feedback-modal";
 import { formatQuantityForDisplay, type QuantityUnit } from "@/src/data/asset-units";
 import { deriveCashPosition } from "@/src/data/cash-interest";
 import { usePortfolioStore } from "@/src/state/use-portfolio-store";
@@ -303,19 +304,12 @@ export default function HoldingsScreen() {
         })}
       </ScrollView>
 
-      <FeedbackModal
-        visible={isGoldUnitModalVisible}
-        title="Gold display unit"
-        message="Choose how you want the gold quantity to appear in the quantity box."
-        guidance={`Current view: ${goldDisplayUnit === "phan" ? "Phân" : goldDisplayUnit === "chi" ? "Chỉ" : "Lượng / cây"}`}
-        actionLabel="Close"
-        onClose={() => setIsGoldUnitModalVisible(false)}
-      />
-
-      {isGoldUnitModalVisible ? (
-        <View style={styles.goldUnitPickerFloating} pointerEvents="box-none">
-          <GlassCard style={styles.goldUnitPickerCard}>
-            <Text style={styles.detailTitle}>View gold quantity in</Text>
+      <Modal transparent animationType="fade" visible={isGoldUnitModalVisible} onRequestClose={() => setIsGoldUnitModalVisible(false)}>
+        <View style={styles.detailOverlay}>
+          <GlassCard style={[styles.detailDialog, styles.goldUnitPickerCard]}>
+            <Text style={styles.detailTitle}>Gold display unit</Text>
+            <Text style={styles.detailValue}>Choose how you want the gold quantity to appear in the quantity box.</Text>
+            <Text style={styles.detailLabel}>Current view: {goldDisplayUnit === "phan" ? "Phân" : goldDisplayUnit === "chi" ? "Chỉ" : "Lượng / cây"}</Text>
             <View style={styles.goldUnitPickerRow}>
               {([
                 { value: "phan", label: "Phân" },
@@ -345,9 +339,12 @@ export default function HoldingsScreen() {
                 );
               })}
             </View>
+            <Pressable onPress={() => setIsGoldUnitModalVisible(false)} style={({ pressed }) => [styles.detailCloseButton, pressed && !isReducedMotionEnabled ? styles.intervalTabPressed : undefined]}>
+              <Text style={styles.detailCloseButtonText}>Close</Text>
+            </Pressable>
           </GlassCard>
         </View>
-      ) : null}
+      </Modal>
 
       <Modal transparent animationType="fade" visible={Boolean(selectedCashLine)} onRequestClose={() => setSelectedCashLine(null)}>
         <View style={styles.detailOverlay}>
@@ -418,17 +415,23 @@ function useSettleMotion(
     fromValue?: number;
   }
 ) {
+  const isFocused = useIsFocused();
   const progress = useMemo(() => new Animated.Value(1), []);
   const delayMs = options?.delayMs ?? 0;
   const durationMs = options?.durationMs ?? 420;
   const fromValue = options?.fromValue ?? 0;
 
   useEffect(() => {
+    if (!isFocused) {
+      return;
+    }
+
     if (isReducedMotionEnabled) {
       progress.setValue(1);
       return;
     }
 
+    progress.stopAnimation();
     progress.setValue(fromValue);
     Animated.timing(progress, {
       toValue: 1,
@@ -437,7 +440,11 @@ function useSettleMotion(
       easing: Easing.out(Easing.cubic),
       useNativeDriver: Platform.OS !== "web"
     }).start();
-  }, [delayMs, durationMs, fromValue, isReducedMotionEnabled, progress, trigger]);
+
+    return () => {
+      progress.stopAnimation();
+    };
+  }, [delayMs, durationMs, fromValue, isFocused, isReducedMotionEnabled, progress, trigger]);
 
   return progress;
 }
