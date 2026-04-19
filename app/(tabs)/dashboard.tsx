@@ -11,7 +11,7 @@ import { QuantityUnitSelector } from "@/src/components/quantity-unit-selector";
 import { TrustStrip } from "@/src/components/trust-strip";
 import { usePortfolioStore } from "@/src/state/use-portfolio-store";
 import { colors, radius, spacing, touchTargets, typography } from "@/src/theme/design-tokens";
-import { ActivityIndicator, Animated, Easing, Modal, Platform, Pressable, ScrollView, StyleProp, StyleSheet, Text, TextInput, TextStyle, View, useWindowDimensions } from "react-native";
+import { ActivityIndicator, Animated, Easing, Modal, PanResponder, Platform, Pressable, ScrollView, StyleProp, StyleSheet, Text, TextInput, TextStyle, View, useWindowDimensions } from "react-native";
 import Svg, { Circle, Path } from "react-native-svg";
 
 import { breakpoints } from "@/src/theme/design-tokens";
@@ -76,10 +76,15 @@ export default function DashboardScreen() {
   const isTablet = width >= breakpoints.tablet;
   const isExpanded = width >= breakpoints.expanded;
   const selectedAssetClassSummary = assetClassSummaries.find((summary) => summary.key === selectedAssetClass) ?? assetClassSummaries[0];
+  const [assetTabsViewportWidth, setAssetTabsViewportWidth] = useState(0);
+  const [assetTabFrames, setAssetTabFrames] = useState<Record<string, { x: number; width: number }>>({});
+  const assetTabsScrollRef = useRef<ScrollView | null>(null);
+  const assetTabsScrollXRef = useRef(0);
+  const selectedAssetSummaryIndex = Math.max(assetClassSummaries.findIndex((summary) => summary.key === selectedAssetClass), 0);
   const allocationSegments = useMemo(() => createAllocationSegments(assetClassSummaries, selectedAssetClass), [assetClassSummaries, selectedAssetClass]);
-  const assetContextMotion = useSettleMotion(selectedAssetClass, isReducedMotionEnabled, {
-    durationMs: 260,
-    fromValue: 0.88
+  const assetContextMotion = useSettleMotion(`asset-summary-${holdingsCount}`, isReducedMotionEnabled, {
+    durationMs: 180,
+    fromValue: 0.96
   });
   const chartRevealMotion = useSettleMotion(`allocation-${allocationSegments.length}-${holdingsCount}`, isReducedMotionEnabled);
   const transactionListMotionTrigger = useMemo(
@@ -111,21 +116,26 @@ export default function DashboardScreen() {
   const freshnessLabel = lastUpdatedAt ? formatRefreshTime(lastUpdatedAt) : "No refresh completed yet";
   const portfolioPerformanceTone = combinedGainLoss >= 0 ? "gain" : "loss";
   const portfolioPerformanceArrow = combinedGainLoss >= 0 ? "↑" : "↓";
-  const visiblePricingStatusMessage = pricingStatusMessage && !isRefreshBlockedMessage(pricingStatusMessage)
+  const visiblePricingStatusMessage = pricingStatusMessage
+    && !isRefreshBlockedMessage(pricingStatusMessage)
+    && pricingStatusMessage !== "Live pricing updated for supported market assets."
     ? pricingStatusMessage
     : null;
   const visibleRefreshError = refreshError && !isRefreshBlockedMessage(refreshError) ? refreshError : null;
-  const selectedAssetValueTimeLabel = useMemo(() => {
-    const relevantHoldings = selectedAssetClassSummary.key === "all"
-      ? holdings
-      : holdings.filter((holding) => getAssetBreakdownKey(holding.symbol) === selectedAssetClassSummary.key);
-    const latestTimestamp = relevantHoldings
-      .map((holding) => holding.pricingUpdatedAt)
-      .filter((timestamp): timestamp is string => Boolean(timestamp))
-      .sort((left, right) => new Date(right).getTime() - new Date(left).getTime())[0] ?? lastUpdatedAt;
+  const assetValueTimeLabels = useMemo(() => (
+    assetClassSummaries.reduce<Record<string, string>>((accumulator, summary) => {
+      const relevantHoldings = summary.key === "all"
+        ? holdings
+        : holdings.filter((holding) => getAssetBreakdownKey(holding.symbol) === summary.key);
+      const latestTimestamp = relevantHoldings
+        .map((holding) => holding.pricingUpdatedAt)
+        .filter((timestamp): timestamp is string => Boolean(timestamp))
+        .sort((left, right) => new Date(right).getTime() - new Date(left).getTime())[0] ?? lastUpdatedAt;
 
-    return `${selectedAssetClassSummary.key === "all" ? "Portfolio" : selectedAssetClassSummary.label} value time: ${formatAssetValueTime(latestTimestamp)}`;
-  }, [holdings, lastUpdatedAt, selectedAssetClassSummary.key, selectedAssetClassSummary.label]);
+      accumulator[summary.key] = `${summary.key === "all" ? "Portfolio" : summary.label} value time: ${formatAssetValueTime(latestTimestamp)}`;
+      return accumulator;
+    }, {})
+  ), [assetClassSummaries, holdings, lastUpdatedAt]);
   const investedByAssetType = useMemo(() => {
     const labelByKey = assetClassSummaries.reduce<Record<"funds" | "gold" | "etfs" | "cash", string>>(
       (accumulator, summary) => {
@@ -283,6 +293,67 @@ export default function DashboardScreen() {
     (process.env.EXPO_PUBLIC_BACKUP_SECRET ?? "").trim()
   );
 
+  function selectAssetClassByIndex(nextIndex: number) {
+    const boundedIndex = Math.min(Math.max(nextIndex, 0), assetClassSummaries.length - 1);
+    const nextSummary = assetClassSummaries[boundedIndex];
+
+    if (nextSummary && nextSummary.key !== selectedAssetClass) {
+      setSelectedAssetClass(nextSummary.key);
+    }
+  }
+
+  function handleSelectAssetClass(nextKey: typeof selectedAssetClass) {
+    if (nextKey !== selectedAssetClass) {
+      setSelectedAssetClass(nextKey);
+    }
+  }
+
+  useEffect(() => {
+    const selectedFrame = assetTabFrames[selectedAssetClass];
+
+    if (!selectedFrame || !assetTabsScrollRef.current || assetTabsViewportWidth <= 0) {
+      return;
+    }
+
+    const currentScrollX = assetTabsScrollXRef.current;
+    const visibilityPadding = spacing.xs;
+    const visibleStart = currentScrollX + visibilityPadding;
+    const visibleEnd = currentScrollX + assetTabsViewportWidth - visibilityPadding;
+    let nextOffset: number | null = null;
+
+    if (selectedFrame.x < visibleStart) {
+      nextOffset = Math.max(0, selectedFrame.x - visibilityPadding);
+    } else if (selectedFrame.x + selectedFrame.width > visibleEnd) {
+      nextOffset = Math.max(0, selectedFrame.x + selectedFrame.width - assetTabsViewportWidth + visibilityPadding);
+    }
+
+    if (nextOffset !== null && Math.abs(nextOffset - currentScrollX) > 2) {
+      assetTabsScrollRef.current.scrollTo({
+        x: nextOffset,
+        animated: false
+      });
+    }
+  }, [assetTabFrames, assetTabsViewportWidth, selectedAssetClass]);
+
+  const assetSwipeResponder = useMemo(() => PanResponder.create({
+    onMoveShouldSetPanResponder: (_, gestureState) => (
+      Math.abs(gestureState.dx) > 12 && Math.abs(gestureState.dx) > Math.abs(gestureState.dy)
+    ),
+    onPanResponderRelease: (_, gestureState) => {
+      const swipeThreshold = 48;
+
+      if (gestureState.dx <= -swipeThreshold) {
+        selectAssetClassByIndex(selectedAssetSummaryIndex + 1);
+        return;
+      }
+
+      if (gestureState.dx >= swipeThreshold) {
+        selectAssetClassByIndex(selectedAssetSummaryIndex - 1);
+      }
+    },
+    onPanResponderTerminationRequest: () => true
+  }), [assetClassSummaries, selectedAssetClass, selectedAssetSummaryIndex]);
+
   useEffect(() => {
     if (buySymbols.length > 0 && !buySymbols.includes(buySymbol)) {
       setBuySymbol(buySymbols[0]);
@@ -316,7 +387,7 @@ export default function DashboardScreen() {
       title: hasAuthenticatedSession ? "Refresh unavailable offline" : "Refresh requires sign-in",
       message: refreshError,
       guidance: hasAuthenticatedSession
-        ? "Reconnect to the internet, then tap Refresh values again."
+        ? "Reconnect to the internet, then tap Refresh again."
         : "Open Settings to sign in, then return and retry the refresh."
     });
   }, [hasAuthenticatedSession, refreshError]);
@@ -370,7 +441,7 @@ export default function DashboardScreen() {
       setRefreshBlockDialog({
         title: "Refresh unavailable offline",
         message: "Live pricing refresh is currently blocked while your device is offline.",
-        guidance: "Reconnect to the internet, then tap Refresh values again."
+        guidance: "Reconnect to the internet, then tap Refresh again."
       });
       return;
     }
@@ -751,13 +822,15 @@ export default function DashboardScreen() {
                 ))}
               </View>
 
-              <Text
-                style={styles.transitionStatus}
-                accessibilityRole="text"
-                accessibilityLiveRegion="polite"
-              >
-                {refreshStatusMessage}
-              </Text>
+              {refreshStatusMessage ? (
+                <Text
+                  style={styles.transitionStatus}
+                  accessibilityRole="text"
+                  accessibilityLiveRegion="polite"
+                >
+                  {refreshStatusMessage}
+                </Text>
+              ) : null}
 
               {visiblePricingStatusMessage ? (
                 <Text
@@ -787,12 +860,12 @@ export default function DashboardScreen() {
                   ]}
                   disabled={isRefreshing}
                   accessibilityRole="button"
-                  accessibilityLabel="Refresh portfolio values"
+                  accessibilityLabel="Refresh portfolio"
                   accessibilityHint={Platform.OS === "web" ? undefined : "Fetches latest prices. If refresh is unavailable, a dialog explains the next step."}
                   hitSlop={8}
                 >
                   {isRefreshing && !isReducedMotionEnabled ? <ActivityIndicator size="small" color={colors.primaryActionText} /> : <Text style={styles.refreshActionGlyph}>↻</Text>}
-                  <Text style={styles.refreshActionText}>{isRefreshing ? "Refreshing..." : "Refresh values"}</Text>
+                  <Text style={styles.refreshActionText}>{isRefreshing ? "Refreshing..." : "Refresh"}</Text>
                 </Pressable>
               </View>
 
@@ -900,17 +973,41 @@ export default function DashboardScreen() {
                 style={styles.assetTabsCard}
               >
               <ScrollView
+                ref={assetTabsScrollRef}
                 horizontal
                 showsHorizontalScrollIndicator={false}
                 style={styles.assetTabsScroll}
                 contentContainerStyle={styles.assetTabsRow}
+                onLayout={({ nativeEvent }) => {
+                  const nextWidth = Math.floor(nativeEvent.layout.width);
+                  if (Math.abs(nextWidth - assetTabsViewportWidth) > 1) {
+                    setAssetTabsViewportWidth(nextWidth);
+                  }
+                }}
+                onScroll={(event) => {
+                  assetTabsScrollXRef.current = event.nativeEvent.contentOffset.x;
+                }}
+                scrollEventThrottle={16}
               >
                 {assetClassSummaries.map((summary) => (
                   <AssetTab
                     key={summary.key}
                     label={summary.label}
                     selected={summary.key === selectedAssetClass}
-                    onPress={() => setSelectedAssetClass(summary.key)}
+                    onPress={() => handleSelectAssetClass(summary.key)}
+                    onLayout={(x, widthValue) => {
+                      setAssetTabFrames((current) => {
+                        const existing = current[summary.key];
+                        if (existing && existing.x === x && existing.width === widthValue) {
+                          return current;
+                        }
+
+                        return {
+                          ...current,
+                          [summary.key]: { x, width: widthValue }
+                        };
+                      });
+                    }}
                     disablePressMotion={isReducedMotionEnabled}
                   />
                 ))}
@@ -918,99 +1015,95 @@ export default function DashboardScreen() {
 
               <Animated.View style={getContextTransitionStyle(assetContextMotion)}>
                 <View
-                  style={styles.assetSelectedBlock}
-                  accessibilityRole="summary"
-                  accessibilityLabel={selectedAssetClassSummary.key === "cash"
-                    ? `${selectedAssetClassSummary.label} value ${formatCurrencyValue(cashPositionSummary.currentValue)}. Profit or loss ${selectedAssetClassSummary.gainLoss >= 0 ? "gain" : "loss"} ${formatCurrencyValue(Math.abs(selectedAssetClassSummary.gainLoss))}, ${formatPercentSigned(getAssetSummaryGainLossPercent(selectedAssetClassSummary))}. Estimated upcoming profit ${formatCurrencyValue(cashPositionSummary.estimatedProfit)}.`
-                    : `${selectedAssetClassSummary.label} value ${formatCurrencyValue(selectedAssetClassSummary.value)}. Profit or loss ${selectedAssetClassSummary.gainLoss >= 0 ? "gain" : "loss"} ${formatCurrencyValue(Math.abs(selectedAssetClassSummary.gainLoss))}, ${formatPercentSigned(getAssetSummaryGainLossPercent(selectedAssetClassSummary))}.`}
-                  accessibilityHint={Platform.OS === "web" ? undefined : "Selected asset-class summary for value and profit context."}
+                  {...assetSwipeResponder.panHandlers}
+                  style={styles.assetSummarySwipeArea}
+                  accessibilityRole="adjustable"
+                  accessibilityLabel="Swipeable asset summary"
+                  accessibilityHint="Swipe left or right to change the asset view, or use the tabs above."
                 >
-                  <View>
-                    <Text style={styles.assetSelectedLabel}>{selectedAssetClassSummary.label}</Text>
-                    <Text style={styles.assetSelectedHint}>Allocation context {selectedAssetClassSummary.allocation.toFixed(1)}%</Text>
-                  </View>
-
-                  <View style={styles.assetSelectedMetrics}>
-                    <View style={styles.assetMetric}>
-                      <Text style={styles.assetMetricLabel}>Asset value</Text>
-                      <MoneyText
-                        variant="large"
-                        style={styles.assetMetricValue}
-                        numberOfLines={1}
-                        adjustsFontSizeToFit
-                        minimumFontScale={0.68}
-                      >
-                        {formatCurrencyNumber(selectedAssetClassSummary.key === "cash" ? cashPositionSummary.currentValue : selectedAssetClassSummary.value)}
-                        <Text style={styles.assetMetricCurrency}> ₫</Text>
-                      </MoneyText>
-                      <Text style={styles.assetMetricTimestamp}>{selectedAssetValueTimeLabel}</Text>
+                  <View
+                    style={styles.assetSelectedBlock}
+                    accessible
+                    accessibilityRole="summary"
+                    accessibilityLabel={selectedAssetClassSummary.key === "cash"
+                      ? `${selectedAssetClassSummary.label} value ${formatCurrencyValue(cashPositionSummary.currentValue)}. Profit or loss ${selectedAssetClassSummary.gainLoss >= 0 ? "gain" : "loss"} ${formatCurrencyValue(Math.abs(selectedAssetClassSummary.gainLoss))}, ${formatPercentSigned(getAssetSummaryGainLossPercent(selectedAssetClassSummary))}. Estimated upcoming profit ${formatCurrencyValue(cashPositionSummary.estimatedProfit)}.`
+                      : `${selectedAssetClassSummary.label} value ${formatCurrencyValue(selectedAssetClassSummary.value)}. Profit or loss ${selectedAssetClassSummary.gainLoss >= 0 ? "gain" : "loss"} ${formatCurrencyValue(Math.abs(selectedAssetClassSummary.gainLoss))}, ${formatPercentSigned(getAssetSummaryGainLossPercent(selectedAssetClassSummary))}.`}
+                    accessibilityHint={Platform.OS === "web" ? undefined : "Selected asset-class summary for value and profit context."}
+                  >
+                    <View>
+                      <Text style={styles.assetSelectedLabel}>{selectedAssetClassSummary.label}</Text>
+                      <Text style={styles.assetSelectedHint}>Allocation context {selectedAssetClassSummary.allocation.toFixed(1)}%</Text>
                     </View>
 
-                    <View style={styles.assetMetric}>
-                      <Text style={styles.assetMetricLabel}>Asset P/L</Text>
-                      <View style={styles.assetMetricTrendRow}>
-                        <Text style={selectedAssetClassSummary.gainLoss >= 0 ? styles.assetMetricTrendUp : styles.assetMetricTrendDown}>
-                          {selectedAssetClassSummary.gainLoss >= 0 ? "↑" : "↓"}
-                        </Text>
+                    <View style={styles.assetSelectedMetrics}>
+                      <View style={styles.assetMetric}>
+                        <Text style={styles.assetMetricLabel}>Asset value</Text>
                         <MoneyText
-                          variant="medium"
-                          tone={selectedAssetClassSummary.gainLoss >= 0 ? "gain" : "loss"}
-                          style={styles.assetMetricValueCompact}
+                          variant="large"
+                          style={styles.assetMetricValue}
                           numberOfLines={1}
                           adjustsFontSizeToFit
-                          minimumFontScale={0.8}
+                          minimumFontScale={0.68}
                         >
-                          {formatCurrencyNumber(Math.abs(selectedAssetClassSummary.gainLoss))}
+                          {formatCurrencyNumber(selectedAssetClassSummary.key === "cash" ? cashPositionSummary.currentValue : selectedAssetClassSummary.value)}
                           <Text style={styles.assetMetricCurrency}> ₫</Text>
                         </MoneyText>
-                        <View
-                          style={[
-                            styles.assetMetricPercentBadge,
-                            selectedAssetClassSummary.gainLoss >= 0 ? styles.assetMetricPercentBadgeGain : styles.assetMetricPercentBadgeLoss
-                          ]}
-                        >
-                          <MoneyText tone={selectedAssetClassSummary.gainLoss >= 0 ? "gain" : "loss"} variant="small" style={styles.assetMetricPercentText}>
-                            {formatPercentSigned(getAssetSummaryGainLossPercent(selectedAssetClassSummary))}
+                        <Text style={styles.assetMetricTimestamp}>{assetValueTimeLabels[selectedAssetClassSummary.key] ?? `${selectedAssetClassSummary.label} value time: ${formatAssetValueTime(lastUpdatedAt)}`}</Text>
+                      </View>
+
+                      <View style={styles.assetMetric}>
+                        <Text style={styles.assetMetricLabel}>Asset P/L</Text>
+                        <View style={styles.assetMetricTrendRow}>
+                          <Text style={selectedAssetClassSummary.gainLoss >= 0 ? styles.assetMetricTrendUp : styles.assetMetricTrendDown}>
+                            {selectedAssetClassSummary.gainLoss >= 0 ? "↑" : "↓"}
+                          </Text>
+                          <MoneyText
+                            variant="medium"
+                            tone={selectedAssetClassSummary.gainLoss >= 0 ? "gain" : "loss"}
+                            style={styles.assetMetricValueCompact}
+                            numberOfLines={1}
+                            adjustsFontSizeToFit
+                            minimumFontScale={0.8}
+                          >
+                            {formatCurrencyNumber(Math.abs(selectedAssetClassSummary.gainLoss))}
+                            <Text style={styles.assetMetricCurrency}> ₫</Text>
                           </MoneyText>
+                          <View
+                            style={[
+                              styles.assetMetricPercentBadge,
+                              selectedAssetClassSummary.gainLoss >= 0 ? styles.assetMetricPercentBadgeGain : styles.assetMetricPercentBadgeLoss
+                            ]}
+                          >
+                            <MoneyText tone={selectedAssetClassSummary.gainLoss >= 0 ? "gain" : "loss"} variant="small" style={styles.assetMetricPercentText}>
+                              {formatPercentSigned(getAssetSummaryGainLossPercent(selectedAssetClassSummary))}
+                            </MoneyText>
+                          </View>
                         </View>
+
+                        {selectedAssetClassSummary.key === "cash" ? (
+                          <View style={styles.cashSummaryInline}>
+                            <Text style={styles.cashSummaryLabel}>Estimated profit</Text>
+                            {nextCashActionLine ? (
+                              <Pressable
+                                onPress={() => setSelectedCashDecisionLine(nextCashActionLine)}
+                                style={({ pressed }) => [
+                                  styles.cashSummaryInlineAction,
+                                  pressed && !isReducedMotionEnabled ? styles.inlineActionPressed : undefined
+                                ]}
+                                accessibilityRole="button"
+                                accessibilityLabel={`Cash estimated profit ${formatCurrencyNumber(nextCashActionLine.estimatedProfit)} đồng on ${formatDisplayDate(nextCashActionLine.maturityDate)}`}
+                              >
+                                <Text style={styles.cashSummaryInlineValue}>
+                                  {formatCurrencyNumber(nextCashActionLine.estimatedProfit)} ₫ · {formatDisplayDate(nextCashActionLine.maturityDate)}
+                                </Text>
+                              </Pressable>
+                            ) : (
+                              <Text style={styles.cashSummaryInlineValue}>No active cash deposits.</Text>
+                            )}
+                          </View>
+                        ) : null}
                       </View>
                     </View>
-
-                    {selectedAssetClassSummary.key === "cash" ? (
-                      <View style={styles.assetMetric}>
-                        <Text style={styles.assetMetricLabel}>Estimated profit</Text>
-                        <View style={styles.cashScheduleList}>
-                          {cashPositionSummary.maturitySchedule.length > 0 ? cashPositionSummary.maturitySchedule.map((line) => {
-                            const isActionable = line.status === "matured" || getDaysUntilDate(line.maturityDate) <= 7;
-
-                            return (
-                              <Pressable
-                                key={`${line.lotId}-${line.maturityDate}`}
-                                onPress={isActionable ? () => setSelectedCashDecisionLine(line) : undefined}
-                                disabled={!isActionable}
-                                style={({ pressed }) => [
-                                  styles.cashScheduleCard,
-                                  isActionable ? styles.cashScheduleCardActionable : undefined,
-                                  line.decidedAction ? styles.cashScheduleCardSelected : undefined,
-                                  pressed && isActionable && !isReducedMotionEnabled ? styles.inlineActionPressed : undefined
-                                ]}
-                                accessibilityRole={isActionable ? "button" : undefined}
-                                accessibilityLabel={`Cash estimated profit ${formatCurrencyNumber(line.estimatedProfit)} đồng on ${formatDisplayDate(line.maturityDate)}`}
-                              >
-                                <Text style={styles.cashScheduleItem}>
-                                  {formatCurrencyNumber(line.estimatedProfit)} ₫ - {formatDisplayDate(line.maturityDate)}
-                                </Text>
-                                {line.decidedAction ? (
-                                  <Text style={styles.cashScheduleMeta}>{line.decidedAction === "reinvest" ? "Reinvest selected" : "Take money out selected"}</Text>
-                                ) : null}
-                              </Pressable>
-                            );
-                          }) : (
-                            <Text style={styles.summaryCopy}>No active cash deposits.</Text>
-                          )}
-                        </View>
-                      </View>
-                    ) : null}
                   </View>
                 </View>
               </Animated.View>
@@ -1158,7 +1251,7 @@ export default function DashboardScreen() {
                     <Pressable
                       key={segment.key}
                       onPress={() => setSelectedAssetClass(segment.key)}
-                      style={({ pressed }) => [styles.legendRow, segment.isSelected && styles.legendRowSelected, pressed && styles.legendRowPressed]}
+                      style={({ pressed }) => [styles.legendRow, segment.isSelected && styles.legendRowSelected, pressed ? styles.legendRowPressed : undefined]}
                       accessibilityRole="button"
                       accessibilityState={{ selected: segment.isSelected }}
                       accessibilityLabel={`${segment.label} ${segment.allocation.toFixed(1)} percent${segment.isSelected ? ", selected" : ""}`}
@@ -1175,9 +1268,6 @@ export default function DashboardScreen() {
                 </View>
               </View>
 
-                <Text style={styles.chartFeedback} accessibilityRole="text" accessibilityLiveRegion="polite">
-                  Highlighted class: {selectedAssetClassSummary.label}. Cue: outlined segment, selected badge text, and row emphasis.
-                </Text>
                 {isReducedMotionEnabled ? <Text style={styles.motionFallbackNote}>Reduced-motion mode: chart reveal and class highlight transitions are instant.</Text> : null}
               </GlassCard>
             </Animated.View>
@@ -1194,7 +1284,7 @@ export default function DashboardScreen() {
               </View>
             ) : null}
 
-            <GlassCard style={styles.transactionCard} accessible accessibilityRole="summary" accessibilityLabel="Buy transaction form" accessibilityHint="Enter quantity, invested amount, date, and fees to save a buy transaction.">
+            <GlassCard style={styles.transactionCard} accessible accessibilityRole="summary" accessibilityLabel="Buy transaction actions" accessibilityHint="Open a dedicated page to save a buy transaction.">
               <View style={styles.transactionHeaderRow}>
                 <View style={styles.transactionTitleBlock}>
                   <Text style={styles.transactionEyebrow}>Transactions</Text>
@@ -1204,22 +1294,19 @@ export default function DashboardScreen() {
                 <Pressable
                   onPress={() => {
                     setBuyFeedback(null);
-                    if (!buySymbol && defaultBuySymbol) {
-                      setBuySymbol(defaultBuySymbol);
-                    }
-                    setIsTransactionFormVisible((current) => !current);
+                    router.push({ pathname: "/buy-entry", params: { symbol: defaultBuySymbol || buySymbol || "CASH" } });
                   }}
                   style={({ pressed }) => [styles.primaryAction, pressed && !isReducedMotionEnabled ? styles.primaryActionPressed : undefined]}
                   accessibilityRole="button"
-                  accessibilityLabel={isTransactionFormVisible ? "Hide buy form" : "Show buy form"}
-                  accessibilityHint={Platform.OS === "web" ? undefined : "Opens or collapses the buy transaction form."}
+                  accessibilityLabel="Open buy transaction page"
+                  accessibilityHint={Platform.OS === "web" ? undefined : "Opens a dedicated page for entering a buy transaction."}
                   hitSlop={8}
                 >
-                  <Text style={styles.primaryActionText}>{isTransactionFormVisible ? "Hide form" : "Add buy transaction"}</Text>
+                  <Text style={styles.primaryActionText}>Add buy transaction</Text>
                 </Pressable>
               </View>
 
-              <Text style={styles.transactionEmpty}>Buy history is now kept in the Audit tab so the dashboard stays focused.</Text>
+              <Text style={styles.transactionEmpty}>Buy history is now kept in the Audit tab, and new buys open on their own page.</Text>
 
 
               {isTransactionFormVisible ? (
@@ -1436,7 +1523,7 @@ export default function DashboardScreen() {
               </GlassCard>
             ) : null}
 
-            <GlassCard style={styles.transactionCard} accessible accessibilityRole="summary" accessibilityLabel="Sell transaction form" accessibilityHint="Enter quantity, proceeds, and date to save a sell transaction.">
+            <GlassCard style={styles.transactionCard} accessible accessibilityRole="summary" accessibilityLabel="Sell transaction actions" accessibilityHint="Open a dedicated page to save a sell transaction.">
               <View style={styles.transactionHeaderRow}>
                 <View style={styles.transactionTitleBlock}>
                   <Text style={styles.transactionEyebrow}>Sell lifecycle</Text>
@@ -1446,22 +1533,19 @@ export default function DashboardScreen() {
                 <Pressable
                   onPress={() => {
                     setSellFeedback(null);
-                    if (!sellSymbol && defaultSellSymbol) {
-                      setSellSymbol(defaultSellSymbol);
-                    }
-                    setIsSellFormVisible((current) => !current);
+                    router.push({ pathname: "/sell-entry", params: { symbol: defaultSellSymbol || sellSymbol || "CASH" } });
                   }}
                   style={({ pressed }) => [styles.primaryAction, pressed && !isReducedMotionEnabled ? styles.primaryActionPressed : undefined]}
                   accessibilityRole="button"
-                  accessibilityLabel={isSellFormVisible ? "Hide sell form" : "Show sell form"}
-                  accessibilityHint={Platform.OS === "web" ? undefined : "Opens or collapses the sell transaction form."}
+                  accessibilityLabel="Open sell transaction page"
+                  accessibilityHint={Platform.OS === "web" ? undefined : "Opens a dedicated page for entering a sell transaction."}
                   hitSlop={8}
                 >
-                  <Text style={styles.primaryActionText}>{isSellFormVisible ? "Hide form" : "Add sell transaction"}</Text>
+                  <Text style={styles.primaryActionText}>Add sell transaction</Text>
                 </Pressable>
               </View>
 
-              <Text style={styles.transactionEmpty}>Sell history is also available in the Audit tab.</Text>
+              <Text style={styles.transactionEmpty}>Sell history is also available in the Audit tab, and new sells open on their own page.</Text>
 
               {isSellFormVisible ? (
                 <View style={styles.formGrid}>
@@ -1731,7 +1815,7 @@ function getRefreshStatusMessage({
   isDataStale: boolean;
   refreshError: string | null;
   isReducedMotionEnabled: boolean;
-}) {
+}): string | null {
   if (isRefreshing) {
     return isReducedMotionEnabled
       ? "Refreshing values with reduced motion enabled. Last confirmed values stay visible until completion."
@@ -1746,7 +1830,7 @@ function getRefreshStatusMessage({
     return "Showing cached values until the next successful refresh.";
   }
 
-  return "Values are current and ready for review.";
+  return null;
 }
 
 function useCountUpValue(value: number, isReducedMotionEnabled: boolean, duration = 920) {
@@ -1942,16 +2026,29 @@ function DateField({
   );
 }
 
-function AssetTab({ label, selected, onPress, disablePressMotion = false }: { label: string; selected: boolean; onPress: () => void; disablePressMotion?: boolean }) {
+function AssetTab({
+  label,
+  selected,
+  onPress,
+  onLayout,
+  disablePressMotion = false
+}: {
+  label: string;
+  selected: boolean;
+  onPress: () => void;
+  onLayout?: (x: number, width: number) => void;
+  disablePressMotion?: boolean;
+}) {
   return (
     <Pressable
       onPress={onPress}
+      onLayout={(event) => onLayout?.(event.nativeEvent.layout.x, event.nativeEvent.layout.width)}
       accessibilityRole="tab"
       accessibilityState={{ selected }}
       accessibilityLabel={label}
       accessibilityHint={Platform.OS === "web" ? undefined : "Changes the asset-class summary shown below the tab strip."}
       hitSlop={8}
-      style={({ pressed }) => [styles.assetTab, selected && styles.assetTabSelected, pressed && !disablePressMotion ? styles.assetTabPressed : undefined]}
+      style={() => [styles.assetTab, selected && styles.assetTabSelected]}
     >
       <Text style={[styles.assetTabText, selected && styles.assetTabTextSelected]}>{label}</Text>
     </Pressable>
@@ -2522,19 +2619,22 @@ const styles = StyleSheet.create({
     ...typography.label
   },
   assetTabsCard: {
-    padding: spacing.md
+    padding: spacing.sm
   },
   assetTabsScroll: {
-    marginBottom: spacing.md
+    marginBottom: spacing.sm
   },
   assetTabsRow: {
     flexDirection: "row",
-    gap: spacing.sm,
+    gap: spacing.xs,
     paddingRight: spacing.xs
   },
+  assetSummarySwipeArea: {
+    overflow: "hidden"
+  },
   assetTab: {
-    minHeight: touchTargets.comfortable,
-    paddingHorizontal: spacing.md,
+    minHeight: touchTargets.minimum,
+    paddingHorizontal: spacing.sm,
     borderRadius: radius.pill,
     backgroundColor: colors.surfaceMuted,
     borderWidth: 1,
@@ -2654,6 +2754,24 @@ const styles = StyleSheet.create({
   },
   assetMetricPercentText: {
     fontWeight: "800"
+  },
+  cashSummaryInline: {
+    marginTop: spacing.sm,
+    paddingTop: spacing.xs,
+    borderTopWidth: 1,
+    borderTopColor: colors.divider
+  },
+  cashSummaryLabel: {
+    color: colors.textMuted,
+    marginBottom: spacing.xs,
+    ...typography.caption
+  },
+  cashSummaryInlineAction: {
+    alignSelf: "flex-start"
+  },
+  cashSummaryInlineValue: {
+    color: colors.text,
+    ...typography.body
   },
   cashScheduleList: {
     gap: spacing.sm
@@ -3193,10 +3311,5 @@ const styles = StyleSheet.create({
   legendValue: {
     color: colors.textMuted,
     ...typography.valueSmall
-  },
-  chartFeedback: {
-    marginTop: spacing.md,
-    color: colors.textMuted,
-    ...typography.body
   }
 });

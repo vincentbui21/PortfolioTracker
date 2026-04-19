@@ -220,6 +220,14 @@ FR61: Primary Epic 3 - Live Valuation, Allocation Analytics, and Visual Insight;
 FR62: Epic 3 - Live Valuation, Allocation Analytics, and Visual Insight
 FR63: Epic 2 - Holdings, Buy/Sell Lifecycle, and Auditability
 FR64: Epic 2 - Holdings, Buy/Sell Lifecycle, and Auditability
+FR65: Epic 7 - Personal Spending Tracker Add-on
+FR66: Epic 7 - Personal Spending Tracker Add-on
+FR67: Epic 7 - Personal Spending Tracker Add-on
+FR68: Epic 7 - Personal Spending Tracker Add-on
+FR69: Epic 7 - Personal Spending Tracker Add-on
+FR70: Epic 7 - Personal Spending Tracker Add-on
+FR71: Epic 7 - Personal Spending Tracker Add-on
+FR72: Epic 7 - Personal Spending Tracker Add-on
 
 ### Cross-Epic FR Usage Notes (Intentional)
 
@@ -263,6 +271,10 @@ Users can recover and continue their portfolio on a new device with consistent h
 ### Epic 6: Notifications and Alert Lifecycle
 Users can receive and control meaningful notifications for sync and milestone states without noisy or breaking behavior.
 **FRs covered:** FR45, FR46, FR47, FR48
+
+### Epic 7: Personal Spending Tracker Add-on
+Users can track day-to-day spending inside the same app by setting a monthly allowance, logging tagged expenses, and comparing spending across months.
+**FRs covered:** FR65, FR66, FR67, FR68, FR69, FR70, FR71, FR72
 
 <!-- Repeat for each epic in epics_list (N = 1, 2, 3...) -->
 
@@ -692,6 +704,71 @@ So that future automation can be added safely.
 **Then** the app emits a milestone notification using the shared notification pipeline
 **And** the notification architecture supports additional future use cases without contract changes.
 
+## Epic 7: Personal Spending Tracker Add-on
+
+Users can manage day-to-day spending in the same app by setting a monthly allowance, recording tagged expenses, and viewing monthly comparisons and allocation insights.
+
+### Story 7.1: Monthly Allowance Setup and Remaining Balance
+
+As a personal user,
+I want to set my monthly allowance or spending budget,
+So that I can track how much I still have left to spend.
+
+**FRs:** FR65, FR70
+
+**Acceptance Criteria:**
+
+**Given** I open the spending tracker for a selected month
+**When** I enter or update my monthly allowance
+**Then** the app saves that allowance for the month and shows the remaining balance clearly
+**And** when no allowance is set yet, the UI prompts me to add one before using budget-based summaries.
+
+### Story 7.2: Tagged Expense Entry Composer
+
+As a personal user,
+I want to record a spending entry with the amount, date, occasion, and tag,
+So that I can understand where my money went.
+
+**FRs:** FR66, FR67, FR72
+
+**Acceptance Criteria:**
+
+**Given** I open the add expense flow
+**When** I submit a valid amount, date, note, and tag
+**Then** the expense is saved and appears in the current month's spending history
+**And** I can edit or delete an entry later with clear confirmation
+**And** invalid or missing required fields are blocked with inline validation guidance.
+
+### Story 7.3: Spending Allocation Chart by Tag
+
+As a personal user,
+I want to see my spending distribution by category,
+So that I can quickly identify what I spend the most on.
+
+**FRs:** FR68, FR71
+
+**Acceptance Criteria:**
+
+**Given** I have recorded spending entries with tags
+**When** I open the spending analytics view
+**Then** I can see an allocation chart grouped by category or tag
+**And** the summary includes category totals and percentages with non-color cues for readability.
+
+### Story 7.4: Month-to-Month Spending Comparison
+
+As a personal user,
+I want to compare my spending between months,
+So that I can identify patterns or improvement over time.
+
+**FRs:** FR69, FR71, FR72
+
+**Acceptance Criteria:**
+
+**Given** spending data exists for more than one month
+**When** I select the comparison view
+**Then** the app shows month-over-month totals and highlights the change direction clearly
+**And** I can switch the selected month without losing context.
+
 ## Story-Level NFR and UX Traceability
 
 - Story 1.1 -> NFR1, NFR8, NFR9; UX-DR4, UX-DR19, UX-DR20
@@ -720,3 +797,7 @@ So that future automation can be added safely.
 - Story 6.1 -> NFR17; UX-DR12, UX-DR22, UX-DR23
 - Story 6.2 -> NFR17; UX-DR23
 - Story 6.3 -> NFR17, NFR18; UX-DR23
+- Story 7.1 -> NFR14, NFR16; UX-DR12, UX-DR13, UX-DR23
+- Story 7.2 -> NFR14, NFR16; UX-DR6, UX-DR12, UX-DR13, UX-DR23
+- Story 7.3 -> NFR14, NFR16; UX-DR2, UX-DR14, UX-DR22, UX-DR23
+- Story 7.4 -> NFR14, NFR15; UX-DR17, UX-DR18, UX-DR23

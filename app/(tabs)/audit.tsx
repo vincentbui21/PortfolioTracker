@@ -28,6 +28,7 @@ export default function AuditScreen() {
   const isReducedMotionEnabled = useReducedMotion();
 
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [selectedTransactionId, setSelectedTransactionId] = useState<string | null>(null);
   const [editingTransactionId, setEditingTransactionId] = useState<string | null>(null);
   const [isAuditTrailExpanded, setIsAuditTrailExpanded] = useState(false);
   const [visibleAuditCount, setVisibleAuditCount] = useState(INITIAL_AUDIT_VISIBLE_COUNT);
@@ -36,6 +37,19 @@ export default function AuditScreen() {
   const [buyInvestedAmount, setBuyInvestedAmount] = useState("");
   const [buyTradeDate, setBuyTradeDate] = useState("");
   const [buyAcquisitionFees, setBuyAcquisitionFees] = useState("0");
+
+  const selectedTransaction = useMemo(
+    () => transactions.find((item) => item.id === selectedTransactionId) ?? null,
+    [selectedTransactionId, transactions]
+  );
+
+  function closeTransactionActions() {
+    setSelectedTransactionId(null);
+  }
+
+  function openTransactionActions(transactionId: string) {
+    setSelectedTransactionId(transactionId);
+  }
 
   function closeEditModal() {
     setEditingTransactionId(null);
@@ -69,6 +83,10 @@ export default function AuditScreen() {
 
     if (result.success && editingTransactionId === transactionId) {
       closeEditModal();
+    }
+
+    if (result.success && selectedTransactionId === transactionId) {
+      closeTransactionActions();
     }
   }
 
@@ -140,172 +158,219 @@ export default function AuditScreen() {
         ) : null}
 
         <AnimatedSection trigger={`buy-history-${transactions.length}`} delayMs={150} isReducedMotionEnabled={isReducedMotionEnabled}>
-          <GlassCard style={[styles.card, isTablet && styles.cardTablet]}>
-          <Text style={styles.sectionTitle}>Buy history</Text>
-          {transactions.length === 0 ? (
-            <Text style={styles.emptyText}>No buy transactions recorded yet.</Text>
-          ) : (
-            <View style={styles.list}>
-              {transactions.map((transaction) => {
-                const tone = getSyncTone(transaction.syncStatus);
-
-                return (
-                  <View key={transaction.id} style={styles.row}>
-                    <View style={styles.rowHeader}>
-                      <Text style={styles.rowTitle}>{transaction.symbol} • {transaction.tradeDate}</Text>
-                      <View style={[styles.badge, tone === "positive" ? styles.badgePositive : tone === "warn" ? styles.badgeWarn : styles.badgeNeutral]}>
-                        <Text style={styles.badgeText}>{formatSyncLabel(transaction.syncStatus)}</Text>
-                      </View>
-                    </View>
-                    <Text style={styles.rowDetail}>
-                      {transaction.symbol === "CASH"
-                        ? `Deposit ${formatCurrencyValue(transaction.investedAmount)}${transaction.cashAnnualInterestRate ? ` • Rate ${transaction.cashAnnualInterestRate}%/year` : ""}${transaction.cashTermMonths ? ` • Term ${transaction.cashTermMonths} month${transaction.cashTermMonths === 1 ? "" : "s"}` : ""} • Fees ${formatCurrencyValue(transaction.acquisitionFees)}`
-                        : `Quantity ${formatQuantityForDisplay(transaction.symbol, transaction.quantity, transaction.quantityUnit)} • Invested ${formatCurrencyValue(transaction.investedAmount)} • Fees ${formatCurrencyValue(transaction.acquisitionFees)}`}
-                    </Text>
-                    <View style={styles.rowActions}>
-                      <Pressable
-                        onPress={() => startEditingTransaction(transaction.id)}
-                        style={({ pressed }) => [styles.inlineAction, pressed ? styles.actionPressed : undefined]}
-                        accessibilityRole="button"
-                        accessibilityLabel="Edit buy record"
-                        disabled={isLocalActionPending}
-                      >
-                        <Text style={styles.inlineActionText}>Edit</Text>
-                      </Pressable>
-                      <Pressable
-                        onPress={() => {
-                          void handleDeleteTransaction(transaction.id);
-                        }}
-                        style={({ pressed }) => [styles.inlineDangerAction, pressed ? styles.actionPressed : undefined]}
-                        accessibilityRole="button"
-                        accessibilityLabel="Delete buy record"
-                        disabled={isLocalActionPending}
-                      >
-                        <Text style={styles.inlineDangerActionText}>Delete</Text>
-                      </Pressable>
-                    </View>
-                  </View>
-                );
-              })}
-            </View>
-          )}
-        </GlassCard>
-
-        <GlassCard style={[styles.card, isTablet && styles.cardTablet]}>
-          <Text style={styles.sectionTitle}>Sell history</Text>
-          {sellTransactions.length === 0 ? (
-            <Text style={styles.emptyText}>No sell transactions recorded yet.</Text>
-          ) : (
-            <View style={styles.list}>
-              {sellTransactions.map((transaction) => {
-                const tone = getSyncTone(transaction.syncStatus);
-
-                return (
-                  <View key={transaction.id} style={styles.row}>
-                    <View style={styles.rowHeader}>
-                      <Text style={styles.rowTitle}>{transaction.symbol} • {transaction.tradeDate}</Text>
-                      <View style={[styles.badge, tone === "positive" ? styles.badgePositive : tone === "warn" ? styles.badgeWarn : styles.badgeNeutral]}>
-                        <Text style={styles.badgeText}>{formatSyncLabel(transaction.syncStatus)}</Text>
-                      </View>
-                    </View>
-                    <Text style={styles.rowDetail}>
-                      {transaction.symbol === "CASH"
-                        ? `Withdraw ${formatCurrencyValue(transaction.quantity)} • Payout ${formatCurrencyValue(transaction.proceeds)}${transaction.cashEstimatedInterest ? ` • Interest ${formatCurrencyValue(transaction.cashEstimatedInterest)}` : ""}`
-                        : `Quantity ${formatQuantityForDisplay(transaction.symbol, transaction.quantity, transaction.quantityUnit)} • Proceeds ${formatCurrencyValue(transaction.proceeds)} • Realized ${formatCurrencySigned(transaction.realizedGainLoss)}`}
-                    </Text>
-                  </View>
-                );
-              })}
-            </View>
-          )}
-        </GlassCard>
-
-        <GlassCard style={[styles.card, isTablet && styles.cardTablet]}>
-          <View style={styles.sectionHeaderRow}>
-            <Text style={styles.sectionTitle}>Audit trail</Text>
-            <Pressable
-              onPress={() => {
-                setIsAuditTrailExpanded((current) => {
-                  const next = !current;
-                  if (!next) {
-                    setVisibleAuditCount(INITIAL_AUDIT_VISIBLE_COUNT);
-                  }
-                  return next;
-                });
-              }}
-              style={({ pressed }) => [styles.auditToggleButton, pressed ? styles.actionPressed : undefined]}
-              accessibilityRole="button"
-              accessibilityLabel={isAuditTrailExpanded ? "Collapse audit trail" : "Expand audit trail"}
-            >
-              <Text style={styles.auditToggleButtonText}>{isAuditTrailExpanded ? "Hide ▲" : "Show ▼"}</Text>
-            </Pressable>
-          </View>
-
-          <Text style={styles.intro}>
-            {isAuditTrailExpanded
-              ? "Valuation-relevant changes are listed newest first."
-              : "Open the dropdown to review recent valuation changes."}
-          </Text>
-
-          {isAuditTrailExpanded ? (
-            auditRecords.length === 0 ? (
-              <Text style={styles.emptyText}>No audit records yet.</Text>
-            ) : (
-              <>
+          <View style={styles.sectionStack}>
+            <GlassCard style={[styles.card, isTablet && styles.cardTablet]}>
+              <Text style={styles.sectionTitle}>Buy history</Text>
+              {transactions.length === 0 ? (
+                <Text style={styles.emptyText}>No buy transactions recorded yet.</Text>
+              ) : (
                 <View style={styles.list}>
-                  {visibleAuditRecords.map((record) => (
-                    <View key={record.id} style={styles.auditRow}>
-                      <View style={styles.rowHeader}>
-                        <View style={styles.auditOperationBadge}>
-                          <Text style={styles.auditOperationBadgeText}>{record.operation.toUpperCase()}</Text>
-                        </View>
-                        <Text style={styles.timestamp}>{formatAuditTime(record.timestamp)}</Text>
-                      </View>
+                  {transactions.map((transaction) => {
+                    const tone = getSyncTone(transaction.syncStatus);
 
-                      <Text style={styles.rowTitle}>{record.summary}</Text>
-                      <Text style={styles.rowDetail}>{formatAuditDeltaSummary(record)}</Text>
-
-                      {record.operation === "sell" ? (
-                        <View style={styles.snapshotStack}>
-                          <View style={styles.snapshotBlock}>
-                            <Text style={styles.snapshotLabel}>Pre-sell snapshot</Text>
-                            <Text style={styles.snapshotValue}>{formatPositionSnapshot(record.beforePosition)}</Text>
-                          </View>
-                          <View style={styles.snapshotBlock}>
-                            <Text style={styles.snapshotLabel}>Post-sell snapshot</Text>
-                            <Text style={styles.snapshotValue}>{formatPositionSnapshot(record.afterPosition)}</Text>
+                    return (
+                      <Pressable
+                        key={transaction.id}
+                        onPress={() => openTransactionActions(transaction.id)}
+                        style={({ pressed }) => [styles.row, styles.rowPressable, pressed ? styles.actionPressed : undefined]}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Manage buy record for ${transaction.symbol} on ${transaction.tradeDate}`}
+                        disabled={isLocalActionPending}
+                      >
+                        <View style={styles.rowHeader}>
+                          <Text style={styles.rowTitle}>{transaction.symbol} • {transaction.tradeDate}</Text>
+                          <View style={[styles.badge, tone === "positive" ? styles.badgePositive : tone === "warn" ? styles.badgeWarn : styles.badgeNeutral]}>
+                            <Text style={styles.badgeText}>{formatSyncLabel(transaction.syncStatus)}</Text>
                           </View>
                         </View>
-                      ) : null}
-                    </View>
-                  ))}
+                        <Text style={styles.rowDetail}>
+                          {transaction.symbol === "CASH"
+                            ? `Deposit ${formatCurrencyValue(transaction.investedAmount)}${transaction.cashAnnualInterestRate ? ` • Rate ${transaction.cashAnnualInterestRate}%/year` : ""}${transaction.cashTermMonths ? ` • Term ${transaction.cashTermMonths} month${transaction.cashTermMonths === 1 ? "" : "s"}` : ""} • Fees ${formatCurrencyValue(transaction.acquisitionFees)}`
+                            : `Quantity ${formatQuantityForDisplay(transaction.symbol, transaction.quantity, transaction.quantityUnit)} • Invested ${formatCurrencyValue(transaction.investedAmount)} • Fees ${formatCurrencyValue(transaction.acquisitionFees)}`}
+                        </Text>
+                        <Text style={styles.rowHint}>Tap to edit or delete</Text>
+                      </Pressable>
+                    );
+                  })}
                 </View>
+              )}
+            </GlassCard>
 
-                {auditRecords.length > visibleAuditCount ? (
-                  <Pressable
-                    onPress={() => setVisibleAuditCount((current) => Math.min(current + 3, auditRecords.length))}
-                    style={({ pressed }) => [styles.auditMoreButton, pressed ? styles.actionPressed : undefined]}
-                    accessibilityRole="button"
-                    accessibilityLabel="Show more audit records"
-                  >
-                    <Text style={styles.auditMoreButtonText}>Show more</Text>
-                  </Pressable>
-                ) : auditRecords.length > INITIAL_AUDIT_VISIBLE_COUNT ? (
-                  <Pressable
-                    onPress={() => setVisibleAuditCount(INITIAL_AUDIT_VISIBLE_COUNT)}
-                    style={({ pressed }) => [styles.auditMoreButton, pressed ? styles.actionPressed : undefined]}
-                    accessibilityRole="button"
-                    accessibilityLabel="Show fewer audit records"
-                  >
-                    <Text style={styles.auditMoreButtonText}>Show less</Text>
-                  </Pressable>
-                ) : null}
-              </>
-            )
-          ) : null}
-          </GlassCard>
+            <GlassCard style={[styles.card, isTablet && styles.cardTablet]}>
+              <Text style={styles.sectionTitle}>Sell history</Text>
+              {sellTransactions.length === 0 ? (
+                <Text style={styles.emptyText}>No sell transactions recorded yet.</Text>
+              ) : (
+                <View style={styles.list}>
+                  {sellTransactions.map((transaction) => {
+                    const tone = getSyncTone(transaction.syncStatus);
+
+                    return (
+                      <View key={transaction.id} style={styles.row}>
+                        <View style={styles.rowHeader}>
+                          <Text style={styles.rowTitle}>{transaction.symbol} • {transaction.tradeDate}</Text>
+                          <View style={[styles.badge, tone === "positive" ? styles.badgePositive : tone === "warn" ? styles.badgeWarn : styles.badgeNeutral]}>
+                            <Text style={styles.badgeText}>{formatSyncLabel(transaction.syncStatus)}</Text>
+                          </View>
+                        </View>
+                        <Text style={styles.rowDetail}>
+                          {transaction.symbol === "CASH"
+                            ? `Withdraw ${formatCurrencyValue(transaction.quantity)} • Payout ${formatCurrencyValue(transaction.proceeds)}${transaction.cashEstimatedInterest ? ` • Interest ${formatCurrencyValue(transaction.cashEstimatedInterest)}` : ""}`
+                            : `Quantity ${formatQuantityForDisplay(transaction.symbol, transaction.quantity, transaction.quantityUnit)} • Proceeds ${formatCurrencyValue(transaction.proceeds)} • Realized ${formatCurrencySigned(transaction.realizedGainLoss)}`}
+                        </Text>
+                      </View>
+                    );
+                  })}
+                </View>
+              )}
+            </GlassCard>
+
+            <GlassCard style={[styles.card, isTablet && styles.cardTablet]}>
+              <View style={styles.sectionHeaderRow}>
+                <Text style={styles.sectionTitle}>Audit trail</Text>
+                <Pressable
+                  onPress={() => {
+                    setIsAuditTrailExpanded((current) => {
+                      const next = !current;
+                      if (!next) {
+                        setVisibleAuditCount(INITIAL_AUDIT_VISIBLE_COUNT);
+                      }
+                      return next;
+                    });
+                  }}
+                  style={({ pressed }) => [styles.auditToggleButton, pressed ? styles.actionPressed : undefined]}
+                  accessibilityRole="button"
+                  accessibilityLabel={isAuditTrailExpanded ? "Collapse audit trail" : "Expand audit trail"}
+                >
+                  <Text style={styles.auditToggleButtonText}>{isAuditTrailExpanded ? "Hide ▲" : "Show ▼"}</Text>
+                </Pressable>
+              </View>
+
+              <Text style={styles.intro}>
+                {isAuditTrailExpanded
+                  ? "Valuation-relevant changes are listed newest first."
+                  : "Open the dropdown to review recent valuation changes."}
+              </Text>
+
+              {isAuditTrailExpanded ? (
+                auditRecords.length === 0 ? (
+                  <Text style={styles.emptyText}>No audit records yet.</Text>
+                ) : (
+                  <>
+                    <View style={styles.list}>
+                      {visibleAuditRecords.map((record) => (
+                        <View key={record.id} style={styles.auditRow}>
+                          <View style={styles.rowHeader}>
+                            <View style={styles.auditOperationBadge}>
+                              <Text style={styles.auditOperationBadgeText}>{record.operation.toUpperCase()}</Text>
+                            </View>
+                            <Text style={styles.timestamp}>{formatAuditTime(record.timestamp)}</Text>
+                          </View>
+
+                          <Text style={styles.rowTitle}>{record.summary}</Text>
+                          <Text style={styles.rowDetail}>{formatAuditDeltaSummary(record)}</Text>
+
+                          {record.operation === "sell" ? (
+                            <View style={styles.snapshotStack}>
+                              <View style={styles.snapshotBlock}>
+                                <Text style={styles.snapshotLabel}>Pre-sell snapshot</Text>
+                                <Text style={styles.snapshotValue}>{formatPositionSnapshot(record.beforePosition)}</Text>
+                              </View>
+                              <View style={styles.snapshotBlock}>
+                                <Text style={styles.snapshotLabel}>Post-sell snapshot</Text>
+                                <Text style={styles.snapshotValue}>{formatPositionSnapshot(record.afterPosition)}</Text>
+                              </View>
+                            </View>
+                          ) : null}
+                        </View>
+                      ))}
+                    </View>
+
+                    {auditRecords.length > visibleAuditCount ? (
+                      <Pressable
+                        onPress={() => setVisibleAuditCount((current) => Math.min(current + 3, auditRecords.length))}
+                        style={({ pressed }) => [styles.auditMoreButton, pressed ? styles.actionPressed : undefined]}
+                        accessibilityRole="button"
+                        accessibilityLabel="Show more audit records"
+                      >
+                        <Text style={styles.auditMoreButtonText}>Show more</Text>
+                      </Pressable>
+                    ) : auditRecords.length > INITIAL_AUDIT_VISIBLE_COUNT ? (
+                      <Pressable
+                        onPress={() => setVisibleAuditCount(INITIAL_AUDIT_VISIBLE_COUNT)}
+                        style={({ pressed }) => [styles.auditMoreButton, pressed ? styles.actionPressed : undefined]}
+                        accessibilityRole="button"
+                        accessibilityLabel="Show fewer audit records"
+                      >
+                        <Text style={styles.auditMoreButtonText}>Show less</Text>
+                      </Pressable>
+                    ) : null}
+                  </>
+                )
+              ) : null}
+            </GlassCard>
+          </View>
         </AnimatedSection>
       </ScrollView>
+
+      <Modal transparent animationType="fade" visible={Boolean(selectedTransactionId) && !editingTransactionId} onRequestClose={closeTransactionActions}>
+        <View style={styles.modalOverlay}>
+          <GlassCard style={[styles.card, styles.modalCard]}>
+            <Text style={styles.sectionTitle}>Manage buy record</Text>
+            {selectedTransaction ? (
+              <>
+                <Text style={styles.modalTitle}>{selectedTransaction.symbol} • {selectedTransaction.tradeDate}</Text>
+                <Text style={styles.modalSummary}>
+                  {selectedTransaction.symbol === "CASH"
+                    ? `Deposit ${formatCurrencyValue(selectedTransaction.investedAmount)}${selectedTransaction.cashAnnualInterestRate ? ` • Rate ${selectedTransaction.cashAnnualInterestRate}%/year` : ""}${selectedTransaction.cashTermMonths ? ` • Term ${selectedTransaction.cashTermMonths} month${selectedTransaction.cashTermMonths === 1 ? "" : "s"}` : ""} • Fees ${formatCurrencyValue(selectedTransaction.acquisitionFees)}`
+                    : `Quantity ${formatQuantityForDisplay(selectedTransaction.symbol, selectedTransaction.quantity, selectedTransaction.quantityUnit)} • Invested ${formatCurrencyValue(selectedTransaction.investedAmount)} • Fees ${formatCurrencyValue(selectedTransaction.acquisitionFees)}`}
+                </Text>
+              </>
+            ) : (
+              <Text style={styles.modalSummary}>This buy record is no longer available.</Text>
+            )}
+
+            <View style={styles.modalActions}>
+              {selectedTransaction ? (
+                <>
+                  <Pressable
+                    onPress={() => {
+                      closeTransactionActions();
+                      startEditingTransaction(selectedTransaction.id);
+                    }}
+                    style={({ pressed }) => [styles.primaryAction, pressed ? styles.actionPressed : undefined]}
+                    accessibilityRole="button"
+                    accessibilityLabel="Edit selected buy record"
+                    disabled={isLocalActionPending}
+                  >
+                    <Text style={styles.primaryActionText}>Edit</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => {
+                      void handleDeleteTransaction(selectedTransaction.id);
+                      closeTransactionActions();
+                    }}
+                    style={({ pressed }) => [styles.dangerAction, pressed ? styles.actionPressed : undefined]}
+                    accessibilityRole="button"
+                    accessibilityLabel="Delete selected buy record"
+                    disabled={isLocalActionPending}
+                  >
+                    <Text style={styles.dangerActionText}>Delete</Text>
+                  </Pressable>
+                </>
+              ) : null}
+              <Pressable
+                onPress={closeTransactionActions}
+                style={({ pressed }) => [styles.secondaryAction, pressed ? styles.actionPressed : undefined]}
+                accessibilityRole="button"
+                accessibilityLabel="Close transaction actions"
+              >
+                <Text style={styles.secondaryActionText}>Cancel</Text>
+              </Pressable>
+            </View>
+          </GlassCard>
+        </View>
+      </Modal>
 
       <Modal transparent animationType="fade" visible={Boolean(editingTransactionId)} onRequestClose={closeEditModal}>
         <View style={styles.modalOverlay}>
@@ -614,6 +679,9 @@ const styles = StyleSheet.create({
   contentExpanded: {
     paddingBottom: spacing.xxxl
   },
+  sectionStack: {
+    gap: spacing.lg
+  },
   card: {
     backgroundColor: colors.surface,
     borderRadius: radius.lg
@@ -672,6 +740,12 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: colors.divider
   },
+  rowPressable: {
+    borderRadius: radius.md,
+    marginHorizontal: -spacing.xs,
+    paddingHorizontal: spacing.xs,
+    paddingTop: spacing.xs
+  },
   auditRow: {
     gap: spacing.sm,
     paddingBottom: spacing.md,
@@ -706,6 +780,10 @@ const styles = StyleSheet.create({
   rowDetail: {
     color: colors.textMuted,
     ...typography.body
+  },
+  rowHint: {
+    color: colors.primaryAction,
+    ...typography.label
   },
   rowActions: {
     flexDirection: "row",
@@ -795,6 +873,14 @@ const styles = StyleSheet.create({
   modalCard: {
     gap: spacing.md
   },
+  modalTitle: {
+    color: colors.text,
+    ...typography.bodyStrong
+  },
+  modalSummary: {
+    color: colors.textMuted,
+    ...typography.body
+  },
   formGrid: {
     gap: spacing.md
   },
@@ -817,8 +903,21 @@ const styles = StyleSheet.create({
   },
   modalActions: {
     flexDirection: "row",
+    flexWrap: "wrap",
     gap: spacing.sm,
     justifyContent: "flex-end"
+  },
+  dangerAction: {
+    borderWidth: 1,
+    borderColor: colors.danger,
+    borderRadius: radius.pill,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.sm,
+    backgroundColor: colors.surfaceMuted
+  },
+  dangerActionText: {
+    color: colors.danger,
+    ...typography.label
   },
   primaryAction: {
     backgroundColor: colors.primaryAction,

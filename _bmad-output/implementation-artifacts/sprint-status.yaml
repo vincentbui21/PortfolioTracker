@@ -1,0 +1,91 @@
+# generated: 2026-04-17 00:00
+# last_updated: 2026-04-18 00:00
+# project: PortfolioTracker
+# project_key: NOKEY
+# tracking_system: file-system
+# story_location: _bmad-output/implementation-artifacts
+#
+# STATUS DEFINITIONS:
+# ==================
+# Epic Status:
+#   - backlog: Epic not yet started
+#   - in-progress: Epic actively being worked on
+#   - done: All stories in epic completed
+#
+# Epic Status Transitions:
+#   - backlog → in-progress: Automatically when first story is created
+#   - in-progress → done: Manually when all stories reach 'done' status
+#
+# Story Status:
+#   - backlog: Story only exists in epic file
+#   - ready-for-dev: Story file created in stories folder
+#   - in-progress: Developer actively working on implementation
+#   - review: Ready for code review
+#   - done: Story completed
+#
+# Retrospective Status:
+#   - optional: Can be completed but not required
+#   - done: Retrospective has been completed
+#
+# Initialization note:
+# - Seeded from existing planning artifacts plus Ralph progress evidence in prd.json and progress.txt.
+# - This gives you a BMad-native status view over work already completed in the repo.
+
+generated: "2026-04-17 00:00"
+last_updated: "2026-04-19 02:40"
+project: "PortfolioTracker"
+project_key: "NOKEY"
+tracking_system: "file-system"
+story_location: "_bmad-output/implementation-artifacts"
+
+development_status:
+  epic-1: done
+  1-1-initialize-project-from-approved-starter-template: done
+  1-2-portfolio-home-kpi-summary-and-asset-tabs: done
+  1-3-trust-strip-for-freshness-network-and-loading-state: done
+  1-4-manual-refresh-and-cached-data-fallback: done
+  1-5-accessibility-and-motion-safe-home-experience: done
+  epic-1-retrospective: done
+
+  epic-2: done
+  2-1-create-buy-transaction-with-cost-basis-inputs: done
+  2-2-edit-and-delete-holding-transactions-with-audit-logging: done
+  2-3-record-sell-transactions-and-realized-p-l: done
+  2-4-offline-transaction-capture-with-pending-sync-status: done
+  2-5-audit-timeline-and-position-snapshot-history: done
+  epic-2-retrospective: done
+
+  epic-3: done
+  3-1-live-pricing-ingestion-and-valuation-recalculation: done
+  3-2-asset-detail-charts-with-time-interval-selection: done
+  3-3-interactive-allocation-pie-chart-and-legend-highlighting: done
+  3-4-realized-unrealized-and-combined-performance-views: done
+  3-5-value-and-tab-transition-motion-for-comprehension: done
+  epic-3-retrospective: done
+
+  epic-4: done
+  4-1-offline-safety-matrix-and-action-guardrails: done
+  4-2-pending-change-queue-with-reconnect-dispatch: done
+  4-3-reconnect-recovery-ux-for-partial-failures: done
+  epic-4-retrospective: done
+
+  epic-5: done
+  5-1-auth-scoped-sync-access-and-session-guard: done
+  5-2-snapshot-and-change-log-sync-pipeline: done
+  5-3-device-restore-workflow-with-integrity-checks: done
+  5-4-hybrid-conflict-resolution-and-user-visible-outcomes: done
+  5-5-sync-reliability-telemetry-and-recovery-controls: done
+  epic-5-retrospective: done
+
+  epic-6: done
+  6-1-notification-permission-and-channel-setup: done
+  6-2-critical-sync-state-notifications: done
+  6-3-milestone-alert-framework-for-future-expansion: done
+  epic-6-retrospective: done
+
+  epic-7: in-progress
+  7-1-monthly-allowance-setup-and-remaining-balance: done
+  7-2-tagged-expense-entry-composer: done
+  7-3-spending-allocation-chart-by-tag: review
+  7-4-month-to-month-spending-comparison: backlog
+  epic-7-retrospective: optional

@@ -15,7 +15,8 @@
     "build:android:store": "eas build --platform android --profile production",
     "build:ios:prod": "eas build --platform ios --profile production",
     "test:sync-contract": "tsc --outDir .tmp-sync-contract --module commonjs --target es2020 --moduleResolution node --skipLibCheck src/data/sync-event-contract.ts src/data/sync-event-contract.spec.ts && node .tmp-sync-contract/sync-event-contract.spec.js",
-    "test:sync-pipeline": "tsc --outDir .tmp-sync-pipeline --rootDir src --module commonjs --target es2020 --moduleResolution node --skipLibCheck src/data/sync-event-contract.ts src/data/remote/google-drive-backup.ts src/data/remote/google-drive-backup.spec.ts && node .tmp-sync-pipeline/data/remote/google-drive-backup.spec.js"
+    "test:sync-pipeline": "tsc --outDir .tmp-sync-pipeline --rootDir src --module commonjs --target es2020 --moduleResolution node --skipLibCheck src/data/sync-event-contract.ts src/data/remote/google-drive-backup.ts src/data/remote/google-drive-backup.spec.ts && node .tmp-sync-pipeline/data/remote/google-drive-backup.spec.js",
+    "test:budget": "tsc -p tsconfig.budget-tests.json && node .tmp-budget/state/spending-budget.spec.js"
   },
   "dependencies": {
     "@expo/vector-icons": "^14.1.0",

@@ -80,7 +80,8 @@ Live pricing is available in version 1. Calculations use strict precision with c
 
 ### Phase 2 - Growth
 
-- Advanced notifications.
+- Personal spending tracker add-on with monthly allowance, tagged expenses, allocation chart, and month-to-month comparison.
+- Advanced notifications for allowance or spending milestones.
 - Extra analytics.
 - Deeper chart controls.
 - Basic alert automation.
@@ -198,10 +199,11 @@ Must-Have Capabilities:
 ### Post-MVP Features
 
 Phase 2 (Post-MVP):
-- Advanced notifications
-- Extra analytics
-- Deeper chart controls
-- Basic alert automation
+- Personal spending tracker add-on with monthly allowance setup
+- Tagged expense logging and category allocation charting
+- Month-to-month spending comparison views
+- Advanced notifications and allowance milestone alerts
+- Extra analytics and deeper chart controls
 
 Phase 3 (Expansion):
 - More asset classes
@@ -320,6 +322,17 @@ Freeze MVP around core trust flows and defer all advanced analytics/notification
 - FR62: User can view allocation drift over selected time intervals.
 - FR63: User can record sell transactions while offline and see pending-sync status.
 - FR64: System can preserve pre-sell and post-sell position snapshots in audit history.
+
+### Spending Tracker Add-on
+
+- FR65: User can enter a monthly allowance amount as the starting budget for a selected month.
+- FR66: User can record a spending entry with amount, date, note or occasion, and a tag/category.
+- FR67: User can edit or delete spending entries while preserving clear user-visible history.
+- FR68: User can view spending allocation by tag/category in a chart.
+- FR69: User can compare total spending across months.
+- FR70: System can calculate remaining allowance for the current month.
+- FR71: System can summarize spending totals by tag, occasion, or month.
+- FR72: User can filter spending records for a selected month and review the underlying entries.
 
 ## Non-Functional Requirements
 

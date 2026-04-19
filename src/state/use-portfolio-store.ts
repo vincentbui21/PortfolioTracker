@@ -40,6 +40,15 @@ import {
 } from "@/src/data/sync-event-contract";
 import { fetchMarketQuotes, summarizeQuoteHealth, type MarketQuote, type MarketQuoteStatus } from "@/src/data/remote/market-pricing";
 import { evaluateAlertRules, type AlertRule } from "@/src/state/portfolio-alert-framework";
+import {
+	calculateSpentForMonth,
+	formatBudgetMonthLabel,
+	normalizeMonthlyAllowanceInput,
+	normalizeSpendingEntryInput,
+	toBudgetMonthKey,
+	type MonthlyAllowanceMap,
+	type SpendingEntry
+} from "@/src/state/spending-budget";
 
 const REFRESH_FAILURE_RATE = 0.3;
 const REFRESH_MIN_DELAY_MS = 900;
@@ -143,6 +152,9 @@ type PersistedAccountSnapshot = {
 	syncProgressStates: SyncDispatchProgressState[];
 	syncTelemetryRecords: SyncTelemetryRecord[];
 	guardedOfflineQueue: GuardedOfflineQueueEntry[];
+	monthlyAllowances: MonthlyAllowanceMap;
+	selectedBudgetMonth: string;
+	spendingEntries: SpendingEntry[];
 	selectedAssetClass: typeof portfolioFixtures.selectedAssetClass;
 	assetClassSummaries: typeof portfolioFixtures.assetClassSummaries;
 	activities: typeof portfolioFixtures.activities;
@@ -895,6 +907,9 @@ function createBaselineAccountSnapshot(selectedAssetClass = portfolioFixtures.se
 		criticalSyncNotifications: [],
 		milestoneAlertState: createDefaultMilestoneAlertState(),
 		guardedOfflineQueue: [],
+		monthlyAllowances: {},
+		selectedBudgetMonth: toBudgetMonthKey(now),
+		spendingEntries: [],
 		selectedAssetClass,
 		assetClassSummaries: portfolioFixtures.assetClassSummaries.map((summary) => ({ ...summary })),
 		activities: portfolioFixtures.activities.map((activity) => ({ ...activity })),
@@ -933,6 +948,9 @@ function normalizePersistedAccountSnapshot(
 		sellTransactions: snapshot.sellTransactions ?? baseline.sellTransactions,
 		auditRecords: snapshot.auditRecords ?? baseline.auditRecords,
 		guardedOfflineQueue: snapshot.guardedOfflineQueue ?? baseline.guardedOfflineQueue,
+		monthlyAllowances: snapshot.monthlyAllowances ?? baseline.monthlyAllowances,
+		selectedBudgetMonth: typeof snapshot.selectedBudgetMonth === "string" && /^\d{4}-\d{2}$/.test(snapshot.selectedBudgetMonth) ? snapshot.selectedBudgetMonth : baseline.selectedBudgetMonth,
+		spendingEntries: snapshot.spendingEntries ?? baseline.spendingEntries,
 		realizedGainLossBySymbol: snapshot.realizedGainLossBySymbol ?? baseline.realizedGainLossBySymbol,
 		unrealizedGainLossBySymbol: snapshot.unrealizedGainLossBySymbol ?? baseline.unrealizedGainLossBySymbol,
 		combinedGainLossBySymbol: snapshot.combinedGainLossBySymbol ?? baseline.combinedGainLossBySymbol,
@@ -971,6 +989,9 @@ function buildPersistedAccountSnapshot(state: Record<string, any>): PersistedAcc
 		criticalSyncNotifications: state.criticalSyncNotifications,
 		milestoneAlertState: state.milestoneAlertState,
 		guardedOfflineQueue: state.guardedOfflineQueue,
+		monthlyAllowances: state.monthlyAllowances,
+		selectedBudgetMonth: state.selectedBudgetMonth,
+		spendingEntries: state.spendingEntries,
 		selectedAssetClass: state.selectedAssetClass,
 		assetClassSummaries: state.assetClassSummaries,
 		activities: state.activities,
@@ -2291,6 +2312,9 @@ type PortfolioStore = typeof portfolioFixtures & {
 	criticalSyncNotifications: CriticalSyncNotification[];
 	milestoneAlertState: MilestoneAlertState;
 	guardedOfflineQueue: GuardedOfflineQueueEntry[];
+	monthlyAllowances: MonthlyAllowanceMap;
+	selectedBudgetMonth: string;
+	spendingEntries: SpendingEntry[];
 	selectedAssetClass: typeof portfolioFixtures.selectedAssetClass;
 	setLoading: (isLoading: boolean) => void;
 	refreshPortfolio: () => Promise<void>;
@@ -2312,6 +2336,11 @@ type PortfolioStore = typeof portfolioFixtures & {
 	setLocalActionPending: (isLocalActionPending: boolean) => void;
 	setOffline: (isOffline: boolean) => void;
 	setDataStale: (isDataStale: boolean) => void;
+	setSelectedBudgetMonth: (monthKey: string) => void;
+	saveMonthlyAllowance: (input: { monthKey?: string; amount: number }) => Promise<{ success: boolean; message: string }>;
+	addSpendingEntry: (input: { amount: number; date: string; note: string; tag: string }) => Promise<{ success: boolean; message: string; entryId?: string }>;
+	updateSpendingEntry: (input: { id: string; amount: number; date: string; note: string; tag: string }) => Promise<{ success: boolean; message: string }>;
+	removeSpendingEntry: (entryId: string) => Promise<{ success: boolean; message: string }>;
 	setSelectedAssetClass: (selectedAssetClass: PortfolioStore["selectedAssetClass"]) => void;
 	setCashMaturityDecision: (input: { lotId: string; maturityDate: string; action: CashMaturityDecision["action"] }) => Promise<{ success: boolean; message: string }>;
 };
@@ -2347,6 +2376,9 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 		criticalSyncNotifications: [],
 		milestoneAlertState: createDefaultMilestoneAlertState(),
 		guardedOfflineQueue: [],
+		monthlyAllowances: {},
+		selectedBudgetMonth: toBudgetMonthKey(new Date()),
+		spendingEntries: [],
 		selectedAssetClass: portfolioFixtures.selectedAssetClass,
 		setLoading: (isLoading) => set({ isLoading }),
 		startAuthenticatedSession: async ({ accountId, sessionToken }) => {
@@ -2621,7 +2653,7 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 			if (previous.isOffline) {
 				set({
 					isDataStale: true,
-					refreshError: "Live pricing refresh is blocked while offline. Reconnect, then tap Refresh values to retry.",
+					refreshError: "Live pricing refresh is blocked while offline. Reconnect, then tap Refresh to retry.",
 					pricingStatusMessage: "Live pricing refresh blocked offline. Reconnect and retry refresh.",
 					lastUpdatedAt: previous.lastUpdatedAt
 				});
@@ -4512,16 +4544,232 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 		})();
 	},
 		setDataStale: (isDataStale) => set({ isDataStale }),
-		setSelectedAssetClass: (selectedAssetClass) => {
-			set({ selectedAssetClass });
+		setSelectedBudgetMonth: (monthKey) => {
+			const normalizedMonthKey = /^\d{4}-\d{2}$/.test(monthKey) ? monthKey : toBudgetMonthKey(new Date());
+			set({ selectedBudgetMonth: normalizedMonthKey, refreshError: null });
 
 			void (async () => {
 				const nextState = get();
-				await persistAccountSyncArtifacts({
+				const persistenceWarning = await persistAccountSyncArtifactsSafely({
 					session: nextState.authSession,
-					state: nextState
+					state: nextState,
+					context: "Budget month selection"
 				});
+
+				if (persistenceWarning) {
+					set({ refreshError: persistenceWarning });
+				}
 			})();
+		},
+		saveMonthlyAllowance: async ({ monthKey, amount }) => {
+			const currentState = get();
+			const normalizedMonthKey = monthKey && /^\d{4}-\d{2}$/.test(monthKey)
+				? monthKey
+				: currentState.selectedBudgetMonth;
+			const normalizedAmount = normalizeMonthlyAllowanceInput(amount);
+
+			if (!normalizedAmount.valid) {
+				return {
+					success: false,
+					message: normalizedAmount.error ?? "Enter a valid allowance amount."
+				};
+			}
+
+			const now = new Date();
+			const hadExistingValue = Number.isFinite(currentState.monthlyAllowances[normalizedMonthKey]);
+			const nextAllowances = {
+				...currentState.monthlyAllowances,
+				[normalizedMonthKey]: normalizedAmount.value
+			};
+			const monthSpent = calculateSpentForMonth(currentState.spendingEntries, normalizedMonthKey);
+			const monthLabel = formatBudgetMonthLabel(normalizedMonthKey);
+
+			set({
+				monthlyAllowances: nextAllowances,
+				selectedBudgetMonth: normalizedMonthKey,
+				lastUpdatedAt: now.toISOString(),
+				activities: [
+					{
+						id: `activity-${now.getTime()}-budget`,
+						title: hadExistingValue ? "Monthly allowance updated" : "Monthly allowance added",
+						detail: `${monthLabel} budget set to ${formatVndAlertValue(normalizedAmount.value)}. Remaining ${formatVndAlertValue(Math.max(0, normalizedAmount.value - monthSpent))}.`,
+						timestamp: formatRelativeTimestamp(now)
+					},
+					...currentState.activities
+				],
+				refreshError: null
+			});
+
+			const nextState = get();
+			const persistenceWarning = await persistAccountSyncArtifactsSafely({
+				session: nextState.authSession,
+				state: nextState,
+				context: "Monthly allowance"
+			});
+
+			if (persistenceWarning) {
+				set({ refreshError: persistenceWarning });
+			}
+
+			return {
+				success: true,
+				message: persistenceWarning
+					?? (hadExistingValue
+						? `Updated the ${monthLabel} allowance successfully.`
+						: `Saved the ${monthLabel} allowance successfully.`)
+			};
+		},
+		addSpendingEntry: async (input) => {
+			const currentState = get();
+			const normalizedEntry = normalizeSpendingEntryInput(input);
+
+			if (!normalizedEntry.valid || !normalizedEntry.value) {
+				return {
+					success: false,
+					message: normalizedEntry.error ?? "Enter valid spending details before saving."
+				};
+			}
+
+			const now = new Date();
+			const entryId = `spending-${now.getTime()}-${Math.random().toString(16).slice(2, 8)}`;
+			const monthKeyForEntry = toBudgetMonthKey(normalizedEntry.value.date);
+			const monthLabel = formatBudgetMonthLabel(monthKeyForEntry);
+			const nextEntry: SpendingEntry = {
+				id: entryId,
+				...normalizedEntry.value
+			};
+
+			set({
+				spendingEntries: [nextEntry, ...currentState.spendingEntries],
+				lastUpdatedAt: now.toISOString(),
+				activities: [
+					{
+						id: `activity-${now.getTime()}-spending-add`,
+						title: "Expense recorded",
+						detail: `${normalizedEntry.value.tag} expense of ${formatVndAlertValue(normalizedEntry.value.amount)} saved for ${monthLabel}.`,
+						timestamp: formatRelativeTimestamp(now)
+					},
+					...currentState.activities
+				],
+				refreshError: null
+			});
+
+			const nextState = get();
+			const persistenceWarning = await persistAccountSyncArtifactsSafely({
+				session: nextState.authSession,
+				state: nextState,
+				context: "Spending entry"
+			});
+
+			if (persistenceWarning) {
+				set({ refreshError: persistenceWarning });
+			}
+
+			return {
+				success: true,
+				message: persistenceWarning ?? `Saved the ${normalizedEntry.value.tag.toLowerCase()} expense successfully.`,
+				entryId
+			};
+		},
+		updateSpendingEntry: async ({ id, amount, date, note, tag }) => {
+			const currentState = get();
+			const normalizedEntry = normalizeSpendingEntryInput({ amount, date, note, tag });
+			const existingEntry = currentState.spendingEntries.find((entry) => entry.id === id);
+
+			if (!existingEntry) {
+				return { success: false, message: "Could not find that spending entry to update." };
+			}
+
+			if (!normalizedEntry.valid || !normalizedEntry.value) {
+				return {
+					success: false,
+					message: normalizedEntry.error ?? "Enter valid spending details before updating."
+				};
+			}
+
+			const now = new Date();
+			const monthKeyForEntry = toBudgetMonthKey(normalizedEntry.value.date);
+			const monthLabel = formatBudgetMonthLabel(monthKeyForEntry);
+
+			set({
+				spendingEntries: currentState.spendingEntries.map((entry) => (
+					entry.id === id
+						? { ...entry, ...normalizedEntry.value }
+						: entry
+				)),
+				lastUpdatedAt: now.toISOString(),
+				activities: [
+					{
+						id: `activity-${now.getTime()}-spending-update`,
+						title: "Expense updated",
+						detail: `${normalizedEntry.value.tag} expense updated to ${formatVndAlertValue(normalizedEntry.value.amount)} for ${monthLabel}.`,
+						timestamp: formatRelativeTimestamp(now)
+					},
+					...currentState.activities
+				],
+				refreshError: null
+			});
+
+			const nextState = get();
+			const persistenceWarning = await persistAccountSyncArtifactsSafely({
+				session: nextState.authSession,
+				state: nextState,
+				context: "Spending entry update"
+			});
+
+			if (persistenceWarning) {
+				set({ refreshError: persistenceWarning });
+			}
+
+			return {
+				success: true,
+				message: persistenceWarning ?? `Updated the ${normalizedEntry.value.tag.toLowerCase()} expense successfully.`
+			};
+		},
+		removeSpendingEntry: async (entryId) => {
+			const currentState = get();
+			const existingEntry = currentState.spendingEntries.find((entry) => entry.id === entryId);
+
+			if (!existingEntry) {
+				return { success: false, message: "Could not find that spending entry to delete." };
+			}
+
+			const now = new Date();
+			const monthLabel = formatBudgetMonthLabel(toBudgetMonthKey(existingEntry.date));
+
+			set({
+				spendingEntries: currentState.spendingEntries.filter((entry) => entry.id !== entryId),
+				lastUpdatedAt: now.toISOString(),
+				activities: [
+					{
+						id: `activity-${now.getTime()}-spending-delete`,
+						title: "Expense deleted",
+						detail: `${existingEntry.tag} expense of ${formatVndAlertValue(existingEntry.amount)} removed from ${monthLabel}.`,
+						timestamp: formatRelativeTimestamp(now)
+					},
+					...currentState.activities
+				],
+				refreshError: null
+			});
+
+			const nextState = get();
+			const persistenceWarning = await persistAccountSyncArtifactsSafely({
+				session: nextState.authSession,
+				state: nextState,
+				context: "Spending entry delete"
+			});
+
+			if (persistenceWarning) {
+				set({ refreshError: persistenceWarning });
+			}
+
+			return {
+				success: true,
+				message: persistenceWarning ?? "Deleted the spending entry successfully."
+			};
+		},
+		setSelectedAssetClass: (selectedAssetClass) => {
+			set({ selectedAssetClass });
 		},
 		setCashMaturityDecision: async ({ lotId, maturityDate, action }) => {
 			const currentState = get();

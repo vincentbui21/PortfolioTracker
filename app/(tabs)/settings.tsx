@@ -159,6 +159,9 @@ export default function SettingsScreen() {
               ? "Your backup uses the Apps Script endpoint you configured in the environment file. Nothing is uploaded on app open; cloud backup runs only when you tap Sync to cloud."
               : "Add your Apps Script URL and secret in the environment file, then rebuild and reinstall the APK to enable cloud backup."}
           </Text>
+          <Text style={styles.hintText}>
+            For safe testing, point the environment to a separate sheet or use a separate backup account slot so sandbox data stays isolated from your main records.
+          </Text>
 
           {cloudPendingMessage ? (
             <View

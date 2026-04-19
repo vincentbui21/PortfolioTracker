@@ -84,6 +84,14 @@ export default function TabsLayout() {
         }}
       />
       <Tabs.Screen
+        name="spending"
+        options={{
+          title: "Spending",
+          tabBarLabel: "Budget",
+          tabBarIcon: ({ color }) => <TabIcon name="card-outline" color={color} fallback="₫" isReady={iconFontLoaded} />
+        }}
+      />
+      <Tabs.Screen
         name="activity"
         options={{
           title: "Activity",

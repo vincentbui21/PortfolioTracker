@@ -8,6 +8,7 @@ node_modules/
 .eas/
 dist/
 web-build/
+.tmp-*/
 
 # Local environment files
 .env
