@@ -13,6 +13,10 @@ import { breakpoints, colors, radius, spacing, typography } from "@/src/theme/de
 import { convertFromBaseQuantity, formatQuantityForDisplay, getDefaultQuantityUnit, getQuantityUnitLabel, type QuantityUnit } from "@/src/data/asset-units";
 
 const INITIAL_AUDIT_VISIBLE_COUNT = 3;
+const INITIAL_BUY_VISIBLE_COUNT = 3;
+const INITIAL_SELL_VISIBLE_COUNT = 3;
+const BUY_VISIBLE_INCREMENT = 5;
+const SELL_VISIBLE_INCREMENT = 5;
 
 export default function AuditScreen() {
   const transactions = usePortfolioStore((state) => state.transactions);
@@ -32,11 +36,41 @@ export default function AuditScreen() {
   const [editingTransactionId, setEditingTransactionId] = useState<string | null>(null);
   const [isAuditTrailExpanded, setIsAuditTrailExpanded] = useState(false);
   const [visibleAuditCount, setVisibleAuditCount] = useState(INITIAL_AUDIT_VISIBLE_COUNT);
+  const [visibleBuyCount, setVisibleBuyCount] = useState(INITIAL_BUY_VISIBLE_COUNT);
+  const [visibleSellCount, setVisibleSellCount] = useState(INITIAL_SELL_VISIBLE_COUNT);
   const [buyQuantityUnit, setBuyQuantityUnit] = useState<QuantityUnit>(getDefaultQuantityUnit("DCDS"));
   const [buyQuantity, setBuyQuantity] = useState("");
   const [buyInvestedAmount, setBuyInvestedAmount] = useState("");
   const [buyTradeDate, setBuyTradeDate] = useState("");
   const [buyAcquisitionFees, setBuyAcquisitionFees] = useState("0");
+
+  const sortedBuyTransactions = useMemo(
+    () => [...transactions].sort((left, right) => new Date(right.createdAt).getTime() - new Date(left.createdAt).getTime()),
+    [transactions]
+  );
+
+  const visibleBuyTransactions = useMemo(
+    () => sortedBuyTransactions.slice(0, visibleBuyCount),
+    [sortedBuyTransactions, visibleBuyCount]
+  );
+
+  const sortedSellTransactions = useMemo(
+    () => [...sellTransactions].sort((left, right) => new Date(right.createdAt).getTime() - new Date(left.createdAt).getTime()),
+    [sellTransactions]
+  );
+
+  const visibleSellTransactions = useMemo(
+    () => sortedSellTransactions.slice(0, visibleSellCount),
+    [sortedSellTransactions, visibleSellCount]
+  );
+
+  useEffect(() => {
+    setVisibleBuyCount((current) => Math.min(Math.max(current, INITIAL_BUY_VISIBLE_COUNT), sortedBuyTransactions.length || INITIAL_BUY_VISIBLE_COUNT));
+  }, [sortedBuyTransactions.length]);
+
+  useEffect(() => {
+    setVisibleSellCount((current) => Math.min(Math.max(current, INITIAL_SELL_VISIBLE_COUNT), sortedSellTransactions.length || INITIAL_SELL_VISIBLE_COUNT));
+  }, [sortedSellTransactions.length]);
 
   const selectedTransaction = useMemo(
     () => transactions.find((item) => item.id === selectedTransactionId) ?? null,
@@ -164,35 +198,57 @@ export default function AuditScreen() {
               {transactions.length === 0 ? (
                 <Text style={styles.emptyText}>No buy transactions recorded yet.</Text>
               ) : (
-                <View style={styles.list}>
-                  {transactions.map((transaction) => {
-                    const tone = getSyncTone(transaction.syncStatus);
+                <>
+                  <View style={styles.list}>
+                    {visibleBuyTransactions.map((transaction) => {
+                      const tone = getSyncTone(transaction.syncStatus);
 
-                    return (
-                      <Pressable
-                        key={transaction.id}
-                        onPress={() => openTransactionActions(transaction.id)}
-                        style={({ pressed }) => [styles.row, styles.rowPressable, pressed ? styles.actionPressed : undefined]}
-                        accessibilityRole="button"
-                        accessibilityLabel={`Manage buy record for ${transaction.symbol} on ${transaction.tradeDate}`}
-                        disabled={isLocalActionPending}
-                      >
-                        <View style={styles.rowHeader}>
-                          <Text style={styles.rowTitle}>{transaction.symbol} • {transaction.tradeDate}</Text>
-                          <View style={[styles.badge, tone === "positive" ? styles.badgePositive : tone === "warn" ? styles.badgeWarn : styles.badgeNeutral]}>
-                            <Text style={styles.badgeText}>{formatSyncLabel(transaction.syncStatus)}</Text>
+                      return (
+                        <Pressable
+                          key={transaction.id}
+                          onPress={() => openTransactionActions(transaction.id)}
+                          style={({ pressed }) => [styles.row, styles.rowPressable, pressed ? styles.actionPressed : undefined]}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Manage buy record for ${transaction.symbol} on ${transaction.tradeDate}`}
+                          disabled={isLocalActionPending}
+                        >
+                          <View style={styles.rowHeader}>
+                            <Text style={styles.rowTitle}>{transaction.symbol} • {transaction.tradeDate}</Text>
+                            <View style={[styles.badge, tone === "positive" ? styles.badgePositive : tone === "warn" ? styles.badgeWarn : styles.badgeNeutral]}>
+                              <Text style={styles.badgeText}>{formatSyncLabel(transaction.syncStatus)}</Text>
+                            </View>
                           </View>
-                        </View>
-                        <Text style={styles.rowDetail}>
-                          {transaction.symbol === "CASH"
-                            ? `Deposit ${formatCurrencyValue(transaction.investedAmount)}${transaction.cashAnnualInterestRate ? ` • Rate ${transaction.cashAnnualInterestRate}%/year` : ""}${transaction.cashTermMonths ? ` • Term ${transaction.cashTermMonths} month${transaction.cashTermMonths === 1 ? "" : "s"}` : ""} • Fees ${formatCurrencyValue(transaction.acquisitionFees)}`
-                            : `Quantity ${formatQuantityForDisplay(transaction.symbol, transaction.quantity, transaction.quantityUnit)} • Invested ${formatCurrencyValue(transaction.investedAmount)} • Fees ${formatCurrencyValue(transaction.acquisitionFees)}`}
-                        </Text>
-                        <Text style={styles.rowHint}>Tap to edit or delete</Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
+                          <Text style={styles.rowDetail}>
+                            {transaction.symbol === "CASH"
+                              ? `Deposit ${formatCurrencyValue(transaction.investedAmount)}${transaction.cashAnnualInterestRate ? ` • Rate ${transaction.cashAnnualInterestRate}%/year` : ""}${transaction.cashTermMonths ? ` • Term ${transaction.cashTermMonths} month${transaction.cashTermMonths === 1 ? "" : "s"}` : ""} • Fees ${formatCurrencyValue(transaction.acquisitionFees)}`
+                              : `Quantity ${formatQuantityForDisplay(transaction.symbol, transaction.quantity, transaction.quantityUnit)} • Invested ${formatCurrencyValue(transaction.investedAmount)} • Fees ${formatCurrencyValue(transaction.acquisitionFees)}`}
+                          </Text>
+                          <Text style={styles.rowHint}>Tap to edit or delete</Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+
+                  {sortedBuyTransactions.length > visibleBuyCount ? (
+                    <Pressable
+                      onPress={() => setVisibleBuyCount((current) => Math.min(current + BUY_VISIBLE_INCREMENT, sortedBuyTransactions.length))}
+                      style={({ pressed }) => [styles.auditMoreButton, pressed ? styles.actionPressed : undefined]}
+                      accessibilityRole="button"
+                      accessibilityLabel="Show more buy records"
+                    >
+                      <Text style={styles.auditMoreButtonText}>Show more</Text>
+                    </Pressable>
+                  ) : sortedBuyTransactions.length > INITIAL_BUY_VISIBLE_COUNT ? (
+                    <Pressable
+                      onPress={() => setVisibleBuyCount(INITIAL_BUY_VISIBLE_COUNT)}
+                      style={({ pressed }) => [styles.auditMoreButton, pressed ? styles.actionPressed : undefined]}
+                      accessibilityRole="button"
+                      accessibilityLabel="Show fewer buy records"
+                    >
+                      <Text style={styles.auditMoreButtonText}>Show less</Text>
+                    </Pressable>
+                  ) : null}
+                </>
               )}
             </GlassCard>
 
@@ -201,27 +257,49 @@ export default function AuditScreen() {
               {sellTransactions.length === 0 ? (
                 <Text style={styles.emptyText}>No sell transactions recorded yet.</Text>
               ) : (
-                <View style={styles.list}>
-                  {sellTransactions.map((transaction) => {
-                    const tone = getSyncTone(transaction.syncStatus);
+                <>
+                  <View style={styles.list}>
+                    {visibleSellTransactions.map((transaction) => {
+                      const tone = getSyncTone(transaction.syncStatus);
 
-                    return (
-                      <View key={transaction.id} style={styles.row}>
-                        <View style={styles.rowHeader}>
-                          <Text style={styles.rowTitle}>{transaction.symbol} • {transaction.tradeDate}</Text>
-                          <View style={[styles.badge, tone === "positive" ? styles.badgePositive : tone === "warn" ? styles.badgeWarn : styles.badgeNeutral]}>
-                            <Text style={styles.badgeText}>{formatSyncLabel(transaction.syncStatus)}</Text>
+                      return (
+                        <View key={transaction.id} style={styles.row}>
+                          <View style={styles.rowHeader}>
+                            <Text style={styles.rowTitle}>{transaction.symbol} • {transaction.tradeDate}</Text>
+                            <View style={[styles.badge, tone === "positive" ? styles.badgePositive : tone === "warn" ? styles.badgeWarn : styles.badgeNeutral]}>
+                              <Text style={styles.badgeText}>{formatSyncLabel(transaction.syncStatus)}</Text>
+                            </View>
                           </View>
+                          <Text style={styles.rowDetail}>
+                            {transaction.symbol === "CASH"
+                              ? `Withdraw ${formatCurrencyValue(transaction.quantity)} • Payout ${formatCurrencyValue(transaction.proceeds)}${transaction.cashEstimatedInterest ? ` • Interest ${formatCurrencyValue(transaction.cashEstimatedInterest)}` : ""}`
+                              : `Quantity ${formatQuantityForDisplay(transaction.symbol, transaction.quantity, transaction.quantityUnit)} • Proceeds ${formatCurrencyValue(transaction.proceeds)} • Realized ${formatCurrencySigned(transaction.realizedGainLoss)}`}
+                          </Text>
                         </View>
-                        <Text style={styles.rowDetail}>
-                          {transaction.symbol === "CASH"
-                            ? `Withdraw ${formatCurrencyValue(transaction.quantity)} • Payout ${formatCurrencyValue(transaction.proceeds)}${transaction.cashEstimatedInterest ? ` • Interest ${formatCurrencyValue(transaction.cashEstimatedInterest)}` : ""}`
-                            : `Quantity ${formatQuantityForDisplay(transaction.symbol, transaction.quantity, transaction.quantityUnit)} • Proceeds ${formatCurrencyValue(transaction.proceeds)} • Realized ${formatCurrencySigned(transaction.realizedGainLoss)}`}
-                        </Text>
-                      </View>
-                    );
-                  })}
-                </View>
+                      );
+                    })}
+                  </View>
+
+                  {sortedSellTransactions.length > visibleSellCount ? (
+                    <Pressable
+                      onPress={() => setVisibleSellCount((current) => Math.min(current + SELL_VISIBLE_INCREMENT, sortedSellTransactions.length))}
+                      style={({ pressed }) => [styles.auditMoreButton, pressed ? styles.actionPressed : undefined]}
+                      accessibilityRole="button"
+                      accessibilityLabel="Show more sell records"
+                    >
+                      <Text style={styles.auditMoreButtonText}>Show more</Text>
+                    </Pressable>
+                  ) : sortedSellTransactions.length > INITIAL_SELL_VISIBLE_COUNT ? (
+                    <Pressable
+                      onPress={() => setVisibleSellCount(INITIAL_SELL_VISIBLE_COUNT)}
+                      style={({ pressed }) => [styles.auditMoreButton, pressed ? styles.actionPressed : undefined]}
+                      accessibilityRole="button"
+                      accessibilityLabel="Show fewer sell records"
+                    >
+                      <Text style={styles.auditMoreButtonText}>Show less</Text>
+                    </Pressable>
+                  ) : null}
+                </>
               )}
             </GlassCard>
 

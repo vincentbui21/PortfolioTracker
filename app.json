@@ -14,7 +14,9 @@
     },
     "plugins": [
       "expo-router",
-      "expo-font",
+      ["expo-font", {
+        "fonts": ["./node_modules/@expo/vector-icons/build/vendor/react-native-vector-icons/Fonts/Ionicons.ttf"]
+      }],
       "expo-asset",
       "expo-web-browser"
     ],
@@ -40,6 +42,14 @@
       "eas": {
         "projectId": "8c01f5a7-2975-4730-82ab-3558d27fab13"
       }
+    },
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/8c01f5a7-2975-4730-82ab-3558d27fab13",
+      "checkAutomatically": "ON_LOAD",
+      "fallbackToCacheTimeout": 0
     }
   }
 }

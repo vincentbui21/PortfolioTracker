@@ -2160,12 +2160,32 @@ function createValuationBaselineHoldings(currentHoldings: PricingAwareHolding[])
 }
 
 function derivePortfolioSnapshot(holdings: PricingAwareHolding[]): PortfolioSnapshot {
-	const totalValue = roundCurrency(holdings.reduce((sum, holding) => sum + holding.shares * holding.price, 0));
-	const overallCostBasis = roundCurrency(holdings.reduce((sum, holding) => sum + holding.costBasis, 0));
+	const normalizedHoldings = holdings.map((holding) => {
+		if (
+			holding.symbol === "VN100"
+			&& holding.price > 0
+			&& holding.price < 1000
+			&& holding.shares > 0
+			&& holding.costBasis > 0
+		) {
+			const impliedAveragePrice = roundCurrency(holding.costBasis / holding.shares);
+
+			return {
+				...holding,
+				price: impliedAveragePrice,
+				pricingNote: "VN100 proxy quote was discarded because it was outside the expected VND range. Showing implied average cost until a valid VND quote is available."
+			};
+		}
+
+		return holding;
+	});
+
+	const totalValue = roundCurrency(normalizedHoldings.reduce((sum, holding) => sum + holding.shares * holding.price, 0));
+	const overallCostBasis = roundCurrency(normalizedHoldings.reduce((sum, holding) => sum + holding.costBasis, 0));
 	const overallGainLoss = roundCurrency(totalValue - overallCostBasis);
 	const overallGainLossPercent = overallCostBasis > 0 ? roundCurrency((overallGainLoss / overallCostBasis) * 100) : 0;
 
-	const holdingsWithAllocation = holdings.map((holding) => {
+	const holdingsWithAllocation = normalizedHoldings.map((holding) => {
 		const holdingValue = holding.shares * holding.price;
 
 		return {

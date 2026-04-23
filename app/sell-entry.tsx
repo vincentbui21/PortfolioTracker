@@ -264,7 +264,7 @@ export default function SellEntryScreen() {
                   </Text>
                   {cashSellPreview ? (
                     <Text style={styles.feedbackText}>
-                      Payout: {formatCurrencyNumber(cashSellPreview.payout)} ₫ • Estimated interest: {formatCurrencyNumber(cashSellPreview.estimatedInterest)} ₫
+                      Payout: {formatCurrencyNumber(cashSellPreview.payout)} ₫ • Estimated interest: {formatCurrencyNumber(cashSellPreview.interestEarned)} ₫
                     </Text>
                   ) : (
                     <Text style={styles.helperText}>Enter a withdrawal amount to preview principal coverage and payout.</Text>

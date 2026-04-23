@@ -1,0 +1,1 @@
+az boards work-item show --id {{WORK_ITEM_ID}} --org "{{ORG_URL}}" --project "{{PROJECT}}" --output json

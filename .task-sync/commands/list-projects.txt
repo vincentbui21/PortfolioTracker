@@ -1,0 +1,1 @@
+az devops project list --org "{{ORG_URL}}" --output json

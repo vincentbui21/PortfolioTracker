@@ -5,10 +5,12 @@
   },
   "build": {
     "development": {
+      "channel": "development",
       "developmentClient": true,
       "distribution": "internal"
     },
     "preview": {
+      "channel": "preview",
       "distribution": "internal",
       "developmentClient": false,
       "android": {
@@ -16,10 +18,12 @@
       }
     },
     "production": {
+      "channel": "production",
       "autoIncrement": true,
       "developmentClient": false
     },
     "production-apk": {
+      "channel": "production",
       "distribution": "internal",
       "developmentClient": false,
       "android": {

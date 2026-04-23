@@ -85,13 +85,10 @@ const DCDS_SOURCE_ATTEMPTS = [
 ] as const;
 
 const STOOQ_SYMBOL_ALIASES: Record<string, string[]> = {
-  VN100: ["vnm.us"],
   DCDS: ["dcds"]
 };
 
-const YAHOO_SYMBOL_ALIASES: Record<string, string[]> = {
-  VN100: ["VNM"]
-};
+const YAHOO_SYMBOL_ALIASES: Record<string, string[]> = {};
 
 function normalizeSymbol(symbol: string) {
   return symbol.trim().toUpperCase();
