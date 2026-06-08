@@ -1,3 +1,4 @@
+import { Platform } from "react-native";
 import { create } from "zustand";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as SecureStore from "expo-secure-store";
@@ -49,11 +50,17 @@ import {
 	type MonthlyAllowanceMap,
 	type SpendingEntry
 } from "@/src/state/spending-budget";
+import {
+	DEFAULT_DISPLAY_CURRENCY,
+	normalizeDisplayCurrency,
+	type DisplayCurrency
+} from "@/src/state/display-currency";
 
 const REFRESH_FAILURE_RATE = 0.3;
 const REFRESH_MIN_DELAY_MS = 900;
 const REFRESH_MAX_DELAY_MS = 2200;
 const SYNC_STORAGE_NAMESPACE = "portfolio-sync";
+const DISPLAY_CURRENCY_STORAGE_KEY = `${SYNC_STORAGE_NAMESPACE}.display-currency`;
 const SECURE_SESSION_NAMESPACE = "portfolio-session";
 const SECURE_ACTIVE_SESSION_KEY = `${SECURE_SESSION_NAMESPACE}.active-session`;
 const SECURE_FALLBACK_NAMESPACE = `${SECURE_SESSION_NAMESPACE}.fallback`;
@@ -149,12 +156,14 @@ type PersistedAccountSnapshot = {
 	notificationPreferences: NotificationPreferenceState;
 	criticalSyncNotifications: CriticalSyncNotification[];
 	milestoneAlertState: MilestoneAlertState;
+	dailyPerformanceAlertState: DailyPerformanceAlertState;
 	syncProgressStates: SyncDispatchProgressState[];
 	syncTelemetryRecords: SyncTelemetryRecord[];
 	guardedOfflineQueue: GuardedOfflineQueueEntry[];
 	monthlyAllowances: MonthlyAllowanceMap;
 	selectedBudgetMonth: string;
 	spendingEntries: SpendingEntry[];
+	selectedDisplayCurrency: DisplayCurrency;
 	selectedAssetClass: typeof portfolioFixtures.selectedAssetClass;
 	assetClassSummaries: typeof portfolioFixtures.assetClassSummaries;
 	activities: typeof portfolioFixtures.activities;
@@ -256,6 +265,7 @@ type NotificationPreferenceState = {
 	lastPermissionChangeAt: string | null;
 	lastChannelSyncAt: string | null;
 	statusMessage: string | null;
+	dailyReportScheduledTime: string;
 };
 
 type NotificationPreferenceResult = Promise<
@@ -270,7 +280,7 @@ type CriticalSyncNotificationKind =
 	| "recovery-started"
 	| "recovery-outcome"
 	| "milestone-net-worth"
-	| "milestone-drawdown";
+	| "daily-performance-report";
 
 type CriticalSyncNotification = {
 	id: string;
@@ -295,7 +305,34 @@ type MilestoneAlertSnapshot = {
 };
 
 type MilestoneAlertEvent = {
-	kind: Extract<CriticalSyncNotificationKind, "milestone-net-worth" | "milestone-drawdown">;
+	kind: "milestone-net-worth";
+	message: string;
+	activityTitle: string;
+	activityDetail: string;
+	context: Record<string, string | number | boolean | null>;
+	occurredAt: string;
+};
+
+type DailyPerformanceAlertState = {
+	lastReportSentDate: string | null;
+};
+
+type DailyPerformanceAlertSnapshot = {
+	dayChange: number;
+	dayChangePercent: number;
+	scheduledTime: string;
+	usesGainLossFallback: boolean;
+	assetClassSummaries: Array<{
+		key: string;
+		label: string;
+		value: number;
+		dayChange: number;
+		dayChangePercent: number;
+	}>;
+};
+
+type DailyPerformanceAlertEvent = {
+	kind: "daily-performance-report";
 	message: string;
 	activityTitle: string;
 	activityDetail: string;
@@ -878,7 +915,10 @@ function hasAuthenticatedSession(session: SyncSessionContext | null): session is
 	return Boolean(session?.accountId);
 }
 
-function createBaselineAccountSnapshot(selectedAssetClass = portfolioFixtures.selectedAssetClass): PersistedAccountSnapshot {
+function createBaselineAccountSnapshot(
+	selectedAssetClass = portfolioFixtures.selectedAssetClass,
+	selectedDisplayCurrency: DisplayCurrency = DEFAULT_DISPLAY_CURRENCY
+): PersistedAccountSnapshot {
 	const now = new Date().toISOString();
 
 	return {
@@ -906,10 +946,12 @@ function createBaselineAccountSnapshot(selectedAssetClass = portfolioFixtures.se
 		notificationPreferences: createDefaultNotificationPreferenceState(),
 		criticalSyncNotifications: [],
 		milestoneAlertState: createDefaultMilestoneAlertState(),
+		dailyPerformanceAlertState: createDefaultDailyPerformanceAlertState(),
 		guardedOfflineQueue: [],
 		monthlyAllowances: {},
 		selectedBudgetMonth: toBudgetMonthKey(now),
 		spendingEntries: [],
+		selectedDisplayCurrency,
 		selectedAssetClass,
 		assetClassSummaries: portfolioFixtures.assetClassSummaries.map((summary) => ({ ...summary })),
 		activities: portfolioFixtures.activities.map((activity) => ({ ...activity })),
@@ -926,9 +968,10 @@ function createBaselineAccountSnapshot(selectedAssetClass = portfolioFixtures.se
 
 function normalizePersistedAccountSnapshot(
 	snapshot: Partial<PersistedAccountSnapshot> | null,
-	selectedAssetClass = portfolioFixtures.selectedAssetClass
+	selectedAssetClass = portfolioFixtures.selectedAssetClass,
+	selectedDisplayCurrency: DisplayCurrency = DEFAULT_DISPLAY_CURRENCY
 ): PersistedAccountSnapshot {
-	const baseline = createBaselineAccountSnapshot(selectedAssetClass);
+	const baseline = createBaselineAccountSnapshot(selectedAssetClass, selectedDisplayCurrency);
 
 	if (!snapshot) {
 		return baseline;
@@ -951,6 +994,7 @@ function normalizePersistedAccountSnapshot(
 		monthlyAllowances: snapshot.monthlyAllowances ?? baseline.monthlyAllowances,
 		selectedBudgetMonth: typeof snapshot.selectedBudgetMonth === "string" && /^\d{4}-\d{2}$/.test(snapshot.selectedBudgetMonth) ? snapshot.selectedBudgetMonth : baseline.selectedBudgetMonth,
 		spendingEntries: snapshot.spendingEntries ?? baseline.spendingEntries,
+		selectedDisplayCurrency: normalizeDisplayCurrency(snapshot.selectedDisplayCurrency ?? baseline.selectedDisplayCurrency),
 		realizedGainLossBySymbol: snapshot.realizedGainLossBySymbol ?? baseline.realizedGainLossBySymbol,
 		unrealizedGainLossBySymbol: snapshot.unrealizedGainLossBySymbol ?? baseline.unrealizedGainLossBySymbol,
 		combinedGainLossBySymbol: snapshot.combinedGainLossBySymbol ?? baseline.combinedGainLossBySymbol,
@@ -958,6 +1002,7 @@ function normalizePersistedAccountSnapshot(
 		lastUpdatedAt: snapshot.lastUpdatedAt ?? baseline.lastUpdatedAt,
 		criticalSyncNotifications: sanitizeCriticalSyncNotifications(snapshot.criticalSyncNotifications ?? baseline.criticalSyncNotifications),
 		milestoneAlertState: snapshot.milestoneAlertState ?? baseline.milestoneAlertState,
+		dailyPerformanceAlertState: snapshot.dailyPerformanceAlertState ?? baseline.dailyPerformanceAlertState,
 		syncProgressStates: snapshot.syncProgressStates ?? baseline.syncProgressStates,
 		syncTelemetryRecords: snapshot.syncTelemetryRecords ?? baseline.syncTelemetryRecords,
 		notificationPreferences: snapshot.notificationPreferences ?? baseline.notificationPreferences
@@ -988,6 +1033,7 @@ function buildPersistedAccountSnapshot(state: Record<string, any>): PersistedAcc
 		notificationPreferences: state.notificationPreferences,
 		criticalSyncNotifications: state.criticalSyncNotifications,
 		milestoneAlertState: state.milestoneAlertState,
+		dailyPerformanceAlertState: state.dailyPerformanceAlertState,
 		guardedOfflineQueue: state.guardedOfflineQueue,
 		monthlyAllowances: state.monthlyAllowances,
 		selectedBudgetMonth: state.selectedBudgetMonth,
@@ -1005,7 +1051,7 @@ function buildPersistedAccountSnapshot(state: Record<string, any>): PersistedAcc
 		refreshError: state.refreshError,
 		syncProgressStates: state.syncProgressStates,
 		syncTelemetryRecords: state.syncTelemetryRecords
-	}, state.selectedAssetClass);
+	}, state.selectedAssetClass, state.selectedDisplayCurrency);
 }
 
 function buildRestoreSnapshotFromGoogleDriveBackup({
@@ -1600,6 +1646,36 @@ async function loadPersistedAccountSnapshot(accountId: string) {
 }
 }
 
+function getDisplayCurrencyPreferenceStoragePath(accountId: string) {
+	const normalizedAccountId = normalizeAccountId(accountId);
+	return normalizedAccountId
+		? getAccountScopedStoragePath(normalizedAccountId, "display-currency")
+		: DISPLAY_CURRENCY_STORAGE_KEY;
+}
+
+async function loadDisplayCurrencyPreference(accountId: string) {
+	const serialized = await AsyncStorage.getItem(getDisplayCurrencyPreferenceStoragePath(accountId));
+
+	if (!serialized) {
+		return null;
+	}
+
+	return normalizeDisplayCurrency(serialized);
+}
+
+async function persistDisplayCurrencyPreference({
+	accountId,
+	selectedDisplayCurrency
+}: {
+	accountId: string;
+	selectedDisplayCurrency: DisplayCurrency;
+}) {
+	await AsyncStorage.setItem(
+		getDisplayCurrencyPreferenceStoragePath(accountId),
+		selectedDisplayCurrency
+	);
+}
+
 async function loadAuthenticatedSession() {
 	const activeSerialized = await secureGetItem(SECURE_ACTIVE_SESSION_KEY);
 
@@ -2163,7 +2239,6 @@ function derivePortfolioSnapshot(holdings: PricingAwareHolding[]): PortfolioSnap
 	const normalizedHoldings = holdings.map((holding) => {
 		if (
 			holding.symbol === "VN100"
-			&& holding.price > 0
 			&& holding.price < 1000
 			&& holding.shares > 0
 			&& holding.costBasis > 0
@@ -2173,7 +2248,7 @@ function derivePortfolioSnapshot(holdings: PricingAwareHolding[]): PortfolioSnap
 			return {
 				...holding,
 				price: impliedAveragePrice,
-				pricingNote: "VN100 proxy quote was discarded because it was outside the expected VND range. Showing implied average cost until a valid VND quote is available."
+				pricingNote: "VN100 quote is missing or outside the expected VND range. Showing implied average cost until a valid VND quote is available."
 			};
 		}
 
@@ -2331,10 +2406,12 @@ type PortfolioStore = typeof portfolioFixtures & {
 	notificationPreferences: NotificationPreferenceState;
 	criticalSyncNotifications: CriticalSyncNotification[];
 	milestoneAlertState: MilestoneAlertState;
+	dailyPerformanceAlertState: DailyPerformanceAlertState;
 	guardedOfflineQueue: GuardedOfflineQueueEntry[];
 	monthlyAllowances: MonthlyAllowanceMap;
 	selectedBudgetMonth: string;
 	spendingEntries: SpendingEntry[];
+	selectedDisplayCurrency: DisplayCurrency;
 	selectedAssetClass: typeof portfolioFixtures.selectedAssetClass;
 	setLoading: (isLoading: boolean) => void;
 	refreshPortfolio: () => Promise<void>;
@@ -2352,6 +2429,7 @@ type PortfolioStore = typeof portfolioFixtures & {
 	}) => NotificationPreferenceResult;
 	setNotificationPreferenceEnabled: (input: { enabled: boolean }) => NotificationPreferenceResult;
 	setNotificationChannelEnabled: (input: { channelId: NotificationChannelKey; enabled: boolean }) => NotificationPreferenceResult;
+	setNotificationDailyReportTime: (input: { scheduledTime: string }) => NotificationPreferenceResult;
 	retryFailedQueueDispatch: () => QueueRecoveryResult;
 	setLocalActionPending: (isLocalActionPending: boolean) => void;
 	setOffline: (isOffline: boolean) => void;
@@ -2361,6 +2439,7 @@ type PortfolioStore = typeof portfolioFixtures & {
 	addSpendingEntry: (input: { amount: number; date: string; note: string; tag: string }) => Promise<{ success: boolean; message: string; entryId?: string }>;
 	updateSpendingEntry: (input: { id: string; amount: number; date: string; note: string; tag: string }) => Promise<{ success: boolean; message: string }>;
 	removeSpendingEntry: (entryId: string) => Promise<{ success: boolean; message: string }>;
+	setSelectedDisplayCurrency: (selectedDisplayCurrency: DisplayCurrency) => void;
 	setSelectedAssetClass: (selectedAssetClass: PortfolioStore["selectedAssetClass"]) => void;
 	setCashMaturityDecision: (input: { lotId: string; maturityDate: string; action: CashMaturityDecision["action"] }) => Promise<{ success: boolean; message: string }>;
 };
@@ -2395,10 +2474,12 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 		notificationPreferences: createDefaultNotificationPreferenceState(),
 		criticalSyncNotifications: [],
 		milestoneAlertState: createDefaultMilestoneAlertState(),
+		dailyPerformanceAlertState: createDefaultDailyPerformanceAlertState(),
 		guardedOfflineQueue: [],
 		monthlyAllowances: {},
 		selectedBudgetMonth: toBudgetMonthKey(new Date()),
 		spendingEntries: [],
+		selectedDisplayCurrency: DEFAULT_DISPLAY_CURRENCY,
 		selectedAssetClass: portfolioFixtures.selectedAssetClass,
 		setLoading: (isLoading) => set({ isLoading }),
 		startAuthenticatedSession: async ({ accountId, sessionToken }) => {
@@ -2437,9 +2518,11 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 			});
 
 			const accountSnapshot = await loadPersistedAccountSnapshot(normalizedAccountId);
+			const selectedDisplayCurrency = await loadDisplayCurrencyPreference(normalizedAccountId) ?? previousState.selectedDisplayCurrency;
 
 			set({
-				...(accountSnapshot ?? createBaselineAccountSnapshot(previousState.selectedAssetClass)),
+				...(accountSnapshot ?? createBaselineAccountSnapshot(previousState.selectedAssetClass, selectedDisplayCurrency)),
+				selectedDisplayCurrency,
 				authSession: nextSession,
 				sessionGuardMessage: null
 			});
@@ -2455,7 +2538,7 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 
 			await clearSecureSessionArtifacts(currentState.authSession);
 
-			set(createBaselineAccountSnapshot(currentState.selectedAssetClass));
+			set(createBaselineAccountSnapshot(currentState.selectedAssetClass, currentState.selectedDisplayCurrency));
 
 			set({
 				authSession: getConfiguredCloudBackupSession(),
@@ -2623,6 +2706,21 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 					previousSnapshot: toMilestoneAlertSnapshot(state),
 					nextSnapshot: toMilestoneAlertSnapshot(artifacts),
 					milestoneAlertState: artifacts.milestoneAlertState ?? state.milestoneAlertState,
+					previousDailySnapshot: toDailyPerformanceAlertSnapshot({
+						dayChange: state.dayChange,
+						dayChangePercent: state.dayChangePercent,
+						totalValue: state.totalValue,
+						scheduledTime: state.notificationPreferences.dailyReportScheduledTime,
+						assetClassSummaries: state.assetClassSummaries
+					}),
+					nextDailySnapshot: toDailyPerformanceAlertSnapshot({
+						dayChange: artifacts.dayChange,
+						dayChangePercent: artifacts.dayChangePercent,
+						totalValue: artifacts.totalValue,
+						scheduledTime: state.notificationPreferences.dailyReportScheduledTime,
+						assetClassSummaries: artifacts.assetClassSummaries
+					}),
+					dailyPerformanceAlertState: artifacts.dailyPerformanceAlertState ?? state.dailyPerformanceAlertState,
 					occurredAt: restoredAt.toISOString(),
 					activities: baseActivities,
 					criticalSyncNotifications: baseCriticalNotifications,
@@ -2648,7 +2746,8 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 							? "Cloud backup metadata was out of date and was normalized during restore."
 							: state.pricingStatusMessage,
 					criticalSyncNotifications: nextMilestoneAlerts.criticalSyncNotifications,
-					milestoneAlertState: nextMilestoneAlerts.milestoneAlertState
+					milestoneAlertState: nextMilestoneAlerts.milestoneAlertState,
+					dailyPerformanceAlertState: nextMilestoneAlerts.dailyPerformanceAlertState
 				};
 			});
 
@@ -2713,6 +2812,21 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 							combinedGainLossPercent: canonicalPerformance.combinedGainLossPercent
 						},
 						milestoneAlertState: state.milestoneAlertState,
+						previousDailySnapshot: toDailyPerformanceAlertSnapshot({
+							dayChange: state.dayChange,
+							dayChangePercent: state.dayChangePercent,
+							totalValue: state.totalValue,
+							scheduledTime: state.notificationPreferences.dailyReportScheduledTime,
+							assetClassSummaries: state.assetClassSummaries
+						}),
+						nextDailySnapshot: toDailyPerformanceAlertSnapshot({
+							dayChange: refreshed.dayChange,
+							dayChangePercent: refreshed.dayChangePercent,
+							totalValue: refreshed.totalValue,
+							scheduledTime: state.notificationPreferences.dailyReportScheduledTime,
+							assetClassSummaries: refreshed.assetClassSummaries
+						}),
+						dailyPerformanceAlertState: state.dailyPerformanceAlertState,
 						occurredAt: refreshedAt,
 						activities: state.activities,
 						criticalSyncNotifications: state.criticalSyncNotifications,
@@ -2725,6 +2839,7 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 						activities: nextMilestoneAlerts.activities,
 						criticalSyncNotifications: nextMilestoneAlerts.criticalSyncNotifications,
 						milestoneAlertState: nextMilestoneAlerts.milestoneAlertState,
+						dailyPerformanceAlertState: nextMilestoneAlerts.dailyPerformanceAlertState,
 						isRefreshing: false,
 						isDataStale: false,
 						pendingSyncCount: previous.pendingSyncCount,
@@ -2954,7 +3069,69 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 				message: `${channelId} ${enabled ? "enabled" : "disabled"}.`
 			};
 		},
-	addBuyTransaction: async (input) => {
+		setNotificationDailyReportTime: async ({ scheduledTime }) => {
+			const currentState = get();
+
+			if (!hasAuthenticatedSession(currentState.authSession)) {
+				return {
+					success: false,
+					error: "Authenticate before updating notification settings."
+				};
+			}
+
+			const parsedScheduledTime = parseDailyReportScheduledTime(scheduledTime);
+
+			if (!parsedScheduledTime) {
+				return {
+					success: false,
+					error: "Time must be in HH:mm format (e.g., 09:00)."
+				};
+			}
+
+			const normalizedScheduledTime = `${String(parsedScheduledTime.hour).padStart(2, "0")}:${String(parsedScheduledTime.minute).padStart(2, "0")}`;
+
+			const now = new Date().toISOString();
+
+			set((state) => {
+				const didTimeChange = state.notificationPreferences.dailyReportScheduledTime !== normalizedScheduledTime;
+
+				return {
+					notificationPreferences: {
+						...state.notificationPreferences,
+						dailyReportScheduledTime: normalizedScheduledTime
+					},
+					dailyPerformanceAlertState: didTimeChange
+						? {
+							...state.dailyPerformanceAlertState,
+							lastReportSentDate: null
+						}
+						: state.dailyPerformanceAlertState,
+					activities: [
+						{
+							id: `activity-${Date.now()}-notification-daily-time`,
+							title: "Daily report time updated",
+							detail: `Daily performance report will be sent at ${normalizedScheduledTime}.`,
+							timestamp: formatRelativeTimestamp(new Date(now))
+						},
+						...state.activities
+					],
+					lastUpdatedAt: now
+				};
+			});
+
+			const nextState = get();
+			await persistAccountSyncArtifacts({
+				session: nextState.authSession,
+				state: nextState
+			});
+
+			return {
+				success: true,
+				pending: false,
+				message: `Daily report scheduled for ${normalizedScheduledTime}.`
+			};
+		},
+		addBuyTransaction: async (input) => {
 		const symbol = input.symbol.trim().toUpperCase();
 		const normalized = normalizeTransactionValues({
 			symbol,
@@ -3043,6 +3220,21 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 					combinedGainLossPercent: nextCombinedGainLossPercent
 				},
 				milestoneAlertState: currentState.milestoneAlertState,
+				previousDailySnapshot: toDailyPerformanceAlertSnapshot({
+					dayChange: currentState.dayChange,
+					dayChangePercent: currentState.dayChangePercent,
+					totalValue: currentState.totalValue,
+					scheduledTime: currentState.notificationPreferences.dailyReportScheduledTime,
+					assetClassSummaries: currentState.assetClassSummaries
+				}),
+				nextDailySnapshot: toDailyPerformanceAlertSnapshot({
+					dayChange: nextDayChange,
+					dayChangePercent: nextDayChangePercent,
+					totalValue: portfolioSnapshot.totalValue,
+					scheduledTime: currentState.notificationPreferences.dailyReportScheduledTime,
+					assetClassSummaries: portfolioSnapshot.assetClassSummaries
+				}),
+				dailyPerformanceAlertState: currentState.dailyPerformanceAlertState,
 				occurredAt: now.toISOString(),
 				notificationPreferences: currentState.notificationPreferences,
 				activities: [
@@ -3077,6 +3269,7 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 				activities: nextMilestoneAlerts.activities,
 				criticalSyncNotifications: nextMilestoneAlerts.criticalSyncNotifications,
 				milestoneAlertState: nextMilestoneAlerts.milestoneAlertState,
+				dailyPerformanceAlertState: nextMilestoneAlerts.dailyPerformanceAlertState,
 				dayChange: nextDayChange,
 				dayChangePercent: nextDayChangePercent,
 				pendingSyncCount,
@@ -3299,6 +3492,21 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 					combinedGainLossPercent: nextCombinedGainLossPercent
 				},
 				milestoneAlertState: stateBeforeSell.milestoneAlertState,
+				previousDailySnapshot: toDailyPerformanceAlertSnapshot({
+					dayChange: stateBeforeSell.dayChange,
+					dayChangePercent: stateBeforeSell.dayChangePercent,
+					totalValue: stateBeforeSell.totalValue,
+					scheduledTime: stateBeforeSell.notificationPreferences.dailyReportScheduledTime,
+					assetClassSummaries: stateBeforeSell.assetClassSummaries
+				}),
+				nextDailySnapshot: toDailyPerformanceAlertSnapshot({
+					dayChange: nextDayChange,
+					dayChangePercent: nextDayChangePercent,
+					totalValue: portfolioSnapshot.totalValue,
+					scheduledTime: stateBeforeSell.notificationPreferences.dailyReportScheduledTime,
+					assetClassSummaries: portfolioSnapshot.assetClassSummaries
+				}),
+				dailyPerformanceAlertState: stateBeforeSell.dailyPerformanceAlertState,
 				occurredAt: now.toISOString(),
 				notificationPreferences: stateBeforeSell.notificationPreferences,
 				activities: [
@@ -3333,6 +3541,7 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 				activities: nextMilestoneAlerts.activities,
 				criticalSyncNotifications: nextMilestoneAlerts.criticalSyncNotifications,
 				milestoneAlertState: nextMilestoneAlerts.milestoneAlertState,
+				dailyPerformanceAlertState: nextMilestoneAlerts.dailyPerformanceAlertState,
 				dayChange: nextDayChange,
 				dayChangePercent: nextDayChangePercent,
 				pendingSyncCount,
@@ -3551,6 +3760,21 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 					combinedGainLossPercent: nextCombinedGainLossPercent
 				},
 				milestoneAlertState: currentState.milestoneAlertState,
+				previousDailySnapshot: toDailyPerformanceAlertSnapshot({
+					dayChange: currentState.dayChange,
+					dayChangePercent: currentState.dayChangePercent,
+					totalValue: currentState.totalValue,
+					scheduledTime: currentState.notificationPreferences.dailyReportScheduledTime,
+					assetClassSummaries: currentState.assetClassSummaries
+				}),
+				nextDailySnapshot: toDailyPerformanceAlertSnapshot({
+					dayChange: nextDayChange,
+					dayChangePercent: nextDayChangePercent,
+					totalValue: portfolioSnapshot.totalValue,
+					scheduledTime: currentState.notificationPreferences.dailyReportScheduledTime,
+					assetClassSummaries: portfolioSnapshot.assetClassSummaries
+				}),
+				dailyPerformanceAlertState: currentState.dailyPerformanceAlertState,
 				occurredAt: now.toISOString(),
 				notificationPreferences: currentState.notificationPreferences,
 				activities: [
@@ -3580,6 +3804,7 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 				activities: nextMilestoneAlerts.activities,
 				criticalSyncNotifications: nextMilestoneAlerts.criticalSyncNotifications,
 				milestoneAlertState: nextMilestoneAlerts.milestoneAlertState,
+				dailyPerformanceAlertState: nextMilestoneAlerts.dailyPerformanceAlertState,
 				dayChange: nextDayChange,
 				dayChangePercent: nextDayChangePercent,
 				pendingSyncCount,
@@ -3738,6 +3963,21 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 					combinedGainLossPercent: nextCombinedGainLossPercent
 				},
 				milestoneAlertState: currentState.milestoneAlertState,
+				previousDailySnapshot: toDailyPerformanceAlertSnapshot({
+					dayChange: currentState.dayChange,
+					dayChangePercent: currentState.dayChangePercent,
+					totalValue: currentState.totalValue,
+					scheduledTime: currentState.notificationPreferences.dailyReportScheduledTime,
+					assetClassSummaries: currentState.assetClassSummaries
+				}),
+				nextDailySnapshot: toDailyPerformanceAlertSnapshot({
+					dayChange: nextDayChange,
+					dayChangePercent: nextDayChangePercent,
+					totalValue: portfolioSnapshot.totalValue,
+					scheduledTime: currentState.notificationPreferences.dailyReportScheduledTime,
+					assetClassSummaries: portfolioSnapshot.assetClassSummaries
+				}),
+				dailyPerformanceAlertState: currentState.dailyPerformanceAlertState,
 				occurredAt: now.toISOString(),
 				notificationPreferences: currentState.notificationPreferences,
 				activities: [
@@ -3765,6 +4005,7 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 				activities: nextMilestoneAlerts.activities,
 				criticalSyncNotifications: nextMilestoneAlerts.criticalSyncNotifications,
 				milestoneAlertState: nextMilestoneAlerts.milestoneAlertState,
+				dailyPerformanceAlertState: nextMilestoneAlerts.dailyPerformanceAlertState,
 				dayChange: nextDayChange,
 				dayChangePercent: nextDayChangePercent,
 				pendingSyncCount,
@@ -4788,6 +5029,18 @@ export const usePortfolioStore = create<PortfolioStore>()((set, get) => ({
 				message: persistenceWarning ?? "Deleted the spending entry successfully."
 			};
 		},
+		setSelectedDisplayCurrency: (selectedDisplayCurrency) => {
+			const normalizedDisplayCurrency = normalizeDisplayCurrency(selectedDisplayCurrency);
+			set({ selectedDisplayCurrency: normalizedDisplayCurrency });
+
+			const activeSession = getEffectiveSyncSession(get().authSession);
+			if (activeSession) {
+				void persistDisplayCurrencyPreference({
+					accountId: activeSession.accountId,
+					selectedDisplayCurrency: normalizedDisplayCurrency
+				});
+			}
+		},
 		setSelectedAssetClass: (selectedAssetClass) => {
 			set({ selectedAssetClass });
 		},
@@ -4867,9 +5120,11 @@ export async function bootstrapPortfolioStore() {
 	}
 
 	const accountSnapshot = await loadPersistedAccountSnapshot(session.accountId);
+	const selectedDisplayCurrency = await loadDisplayCurrencyPreference(session.accountId) ?? DEFAULT_DISPLAY_CURRENCY;
 
 	usePortfolioStore.setState({
-		...(accountSnapshot ?? createBaselineAccountSnapshot()),
+		...(accountSnapshot ?? createBaselineAccountSnapshot(portfolioFixtures.selectedAssetClass, selectedDisplayCurrency)),
+		selectedDisplayCurrency,
 		authSession: session,
 		sessionGuardMessage: hasConfiguredPublicCloudBackup() ? "Cloud backup is ready. Use Restore from cloud when needed." : null,
 		isLoading: false
@@ -4944,14 +5199,19 @@ function getLatestFailedTelemetryByOperation(records: SyncTelemetryRecord[]) {
 	return latestByOperation;
 }
 
-const NET_WORTH_MILESTONE_THRESHOLDS = [100_000_000, 250_000_000, 500_000_000, 1_000_000_000];
-const DRAWDOWN_ALERT_TRIGGER = -5;
-const DRAWDOWN_ALERT_RESET = -3;
+// Generate recurring 100M milestones up to 10 billion
+const NET_WORTH_MILESTONE_THRESHOLDS = Array.from({ length: 100 }, (_, i) => (i + 1) * 100_000_000);
 
 function createDefaultMilestoneAlertState(): MilestoneAlertState {
 	return {
 		triggeredSignals: {},
 		lastEvaluatedAt: null
+	};
+}
+
+function createDefaultDailyPerformanceAlertState(): DailyPerformanceAlertState {
+	return {
+		lastReportSentDate: null
 	};
 }
 
@@ -4966,6 +5226,199 @@ function toMilestoneAlertSnapshot(state: {
 		combinedGainLossPercent: state.combinedGainLossPercent
 	};
 }
+
+function toDailyPerformanceAlertSnapshot(state: {
+	dayChange: number;
+	dayChangePercent: number;
+	totalValue: number;
+	scheduledTime: string;
+	assetClassSummaries: Array<{
+		key: string;
+		label: string;
+		value: number;
+		gainLoss: number;
+	}>;
+}): DailyPerformanceAlertSnapshot {
+	const normalizedSummaries = state.assetClassSummaries.filter((summary) => summary.key !== "all");
+	const totalClassValue = normalizedSummaries.reduce((total, summary) => total + Math.max(0, summary.value), 0);
+	const totalGainLoss = normalizedSummaries.reduce((total, summary) => total + summary.gainLoss, 0);
+	const usesGainLossFallback = Math.abs(state.dayChange) < 0.01;
+	const dayChange = usesGainLossFallback ? roundCurrency(totalGainLoss) : state.dayChange;
+	const dayChangePercent = usesGainLossFallback
+		? state.totalValue > 0
+			? roundCurrency((dayChange / Math.max(1, state.totalValue - dayChange)) * 100)
+			: 0
+		: state.dayChangePercent;
+
+	return {
+		dayChange,
+		dayChangePercent,
+		scheduledTime: state.scheduledTime,
+		usesGainLossFallback,
+		assetClassSummaries: normalizedSummaries
+			.map((summary) => {
+				const valueWeight = totalClassValue > 0 ? Math.max(0, summary.value) / totalClassValue : 0;
+				const estimatedDayChange = usesGainLossFallback
+					? roundCurrency(summary.gainLoss)
+					: roundCurrency(state.dayChange * valueWeight);
+				const baselineValue = summary.value - estimatedDayChange;
+				const estimatedDayChangePercent = baselineValue > 0
+					? roundCurrency((estimatedDayChange / baselineValue) * 100)
+					: 0;
+
+				return {
+					key: summary.key,
+					label: summary.label,
+					value: summary.value,
+					dayChange: estimatedDayChange,
+					dayChangePercent: estimatedDayChangePercent
+				};
+			})
+	};
+}
+
+function formatSignedVndAlertValue(value: number) {
+	const absoluteValue = formatVndAlertValue(Math.abs(value));
+
+	if (value > 0) {
+		return `+${absoluteValue}`;
+	}
+
+	if (value < 0) {
+		return `-${absoluteValue}`;
+	}
+
+	return absoluteValue;
+}
+
+function formatSignedPercentValue(value: number) {
+	const absoluteValue = Math.abs(value).toLocaleString("vi-VN", {
+		minimumFractionDigits: 2,
+		maximumFractionDigits: 2
+	});
+
+	if (value > 0) {
+		return `+${absoluteValue}%`;
+	}
+
+	if (value < 0) {
+		return `-${absoluteValue}%`;
+	}
+
+	return `${absoluteValue}%`;
+}
+
+function buildDailyPerformanceNotificationMessage(snapshot: DailyPerformanceAlertSnapshot) {
+	const headline = `Daily P/L: ${formatSignedVndAlertValue(snapshot.dayChange)} (${formatSignedPercentValue(snapshot.dayChangePercent)})`;
+	const assetClassBreakdown = snapshot.assetClassSummaries
+		.map((summary) => `${summary.label}: ${formatSignedVndAlertValue(summary.dayChange)} (${formatSignedPercentValue(summary.dayChangePercent)})`)
+		.join("\n");
+
+	return assetClassBreakdown.length > 0 ? `${headline}\n${assetClassBreakdown}` : headline;
+}
+
+function buildScheduledDailyReportNotificationBody(state: {
+	dayChange: number;
+	dayChangePercent: number;
+	totalValue: number;
+	scheduledTime: string;
+	assetClassSummaries: Array<{
+		key: string;
+		label: string;
+		value: number;
+		gainLoss: number;
+	}>;
+}) {
+	return buildDailyPerformanceNotificationMessage(toDailyPerformanceAlertSnapshot(state));
+}
+
+function toLocalDateKey(value: Date) {
+	const year = value.getFullYear();
+	const month = String(value.getMonth() + 1).padStart(2, "0");
+	const day = String(value.getDate()).padStart(2, "0");
+
+	return `${year}-${month}-${day}`;
+}
+
+function parseDailyReportScheduledTime(scheduledTime: string) {
+	const match = /^(?<hour>[01]?\d|2[0-3]):(?<minute>[0-5]\d)$/.exec(scheduledTime.trim());
+
+	if (!match?.groups) {
+		return null;
+	}
+
+	return {
+		hour: Number.parseInt(match.groups.hour, 10),
+		minute: Number.parseInt(match.groups.minute, 10)
+	};
+}
+
+const DAILY_REPORT_DELIVERY_GRACE_MINUTES = 20;
+
+const dailyPerformanceAlertRules: Array<AlertRule<DailyPerformanceAlertSnapshot, DailyPerformanceAlertState, DailyPerformanceAlertEvent>> = [
+	{
+		id: "daily-performance-report",
+		evaluate: ({ nextSnapshot, state, occurredAt }) => {
+			const occurredAtDate = new Date(occurredAt);
+			const nextState: DailyPerformanceAlertState = {
+				lastReportSentDate: state.lastReportSentDate
+			};
+
+			if (Number.isNaN(occurredAtDate.getTime())) {
+				return { events: [], state: nextState };
+			}
+
+			const reportDate = toLocalDateKey(occurredAtDate);
+
+			if (state.lastReportSentDate === reportDate) {
+				return { events: [], state: nextState };
+			}
+
+			const scheduledTime = parseDailyReportScheduledTime(nextSnapshot.scheduledTime);
+			if (!scheduledTime) {
+				return { events: [], state: nextState };
+			}
+
+			const currentMinutes = occurredAtDate.getHours() * 60 + occurredAtDate.getMinutes();
+			const scheduledMinutes = scheduledTime.hour * 60 + scheduledTime.minute;
+			const minutesSinceSchedule = currentMinutes - scheduledMinutes;
+
+			if (minutesSinceSchedule < 0) {
+				return { events: [], state: nextState };
+			}
+
+			if (minutesSinceSchedule > DAILY_REPORT_DELIVERY_GRACE_MINUTES) {
+				nextState.lastReportSentDate = reportDate;
+				return { events: [], state: nextState };
+			}
+
+			nextState.lastReportSentDate = reportDate;
+			const assetClassBreakdown = nextSnapshot.assetClassSummaries
+				.map((summary) => `${summary.label}: ${formatSignedVndAlertValue(summary.dayChange)} (${formatSignedPercentValue(summary.dayChangePercent)})`)
+				.join("\n");
+
+			const event: DailyPerformanceAlertEvent = {
+				kind: "daily-performance-report",
+				message: `Daily P/L: ${formatSignedVndAlertValue(nextSnapshot.dayChange)} (${formatSignedPercentValue(nextSnapshot.dayChangePercent)})\n${assetClassBreakdown}`,
+				activityTitle: "Daily performance report",
+				activityDetail: `Portfolio: ${formatSignedVndAlertValue(nextSnapshot.dayChange)} (${formatSignedPercentValue(nextSnapshot.dayChangePercent)})\n${assetClassBreakdown}`,
+				context: {
+					reportDate,
+					dayChange: nextSnapshot.dayChange,
+					dayChangePercent: nextSnapshot.dayChangePercent,
+					usesGainLossFallback: nextSnapshot.usesGainLossFallback,
+					assetClassCount: nextSnapshot.assetClassSummaries.length
+				},
+				occurredAt
+			};
+
+			return {
+				events: [event],
+				state: nextState
+			};
+		}
+	}
+];
 
 const milestoneAlertRules: Array<AlertRule<MilestoneAlertSnapshot, MilestoneAlertState, MilestoneAlertEvent>> = [
 	{
@@ -5007,59 +5460,6 @@ const milestoneAlertRules: Array<AlertRule<MilestoneAlertSnapshot, MilestoneAler
 				}
 			};
 		}
-	},
-	{
-		id: "drawdown-threshold",
-		evaluate: ({ previousSnapshot, nextSnapshot, state, occurredAt }) => {
-			const drawdownSignal = "drawdown:active";
-			const isActive = Boolean(state.triggeredSignals[drawdownSignal]);
-
-			if (nextSnapshot.dayChangePercent >= DRAWDOWN_ALERT_RESET && isActive) {
-				const { [drawdownSignal]: _ignore, ...remainingSignals } = state.triggeredSignals;
-
-				return {
-					state: {
-						triggeredSignals: remainingSignals,
-						lastEvaluatedAt: occurredAt
-					}
-				};
-			}
-
-			const crossedIntoDrawdown =
-				previousSnapshot.dayChangePercent > DRAWDOWN_ALERT_TRIGGER &&
-				nextSnapshot.dayChangePercent <= DRAWDOWN_ALERT_TRIGGER;
-
-			if (!crossedIntoDrawdown || isActive) {
-				return {
-					state: {
-						...state,
-						lastEvaluatedAt: occurredAt
-					}
-				};
-			}
-
-			return {
-				events: [{
-					kind: "milestone-drawdown",
-					message: `Daily change dropped to ${nextSnapshot.dayChangePercent.toFixed(2)}%, crossing the ${DRAWDOWN_ALERT_TRIGGER}% drawdown threshold.`,
-					activityTitle: "Drawdown milestone alert",
-					activityDetail: `Daily change crossed below ${DRAWDOWN_ALERT_TRIGGER}% and is now ${nextSnapshot.dayChangePercent.toFixed(2)}%.`,
-					context: {
-						drawdownPercent: nextSnapshot.dayChangePercent,
-						triggerThreshold: DRAWDOWN_ALERT_TRIGGER,
-						resetThreshold: DRAWDOWN_ALERT_RESET
-					},
-					occurredAt
-				}],
-				state: {
-					triggeredSignals: {
-						...state.triggeredSignals,
-						[drawdownSignal]: occurredAt
-					},
-					lastEvaluatedAt: occurredAt
-				}
-			};
-		}
 	}
 ];
 
@@ -5067,6 +5467,9 @@ function evaluateMilestoneAlertEvents({
 	previousSnapshot,
 	nextSnapshot,
 	milestoneAlertState,
+	previousDailySnapshot,
+	nextDailySnapshot,
+	dailyPerformanceAlertState,
 	occurredAt,
 	activities,
 	criticalSyncNotifications,
@@ -5075,29 +5478,59 @@ function evaluateMilestoneAlertEvents({
 	previousSnapshot: MilestoneAlertSnapshot;
 	nextSnapshot: MilestoneAlertSnapshot;
 	milestoneAlertState: MilestoneAlertState;
+	previousDailySnapshot: DailyPerformanceAlertSnapshot;
+	nextDailySnapshot: DailyPerformanceAlertSnapshot;
+	dailyPerformanceAlertState: DailyPerformanceAlertState;
 	occurredAt: string;
 	activities: typeof portfolioFixtures.activities;
 	criticalSyncNotifications: CriticalSyncNotification[];
 	notificationPreferences?: NotificationPreferenceState;
 }) {
-	const evaluationResult = evaluateAlertRules({
+	const milestoneEvaluationResult = evaluateAlertRules({
 		rules: milestoneAlertRules,
 		previousSnapshot,
 		nextSnapshot,
 		state: milestoneAlertState,
 		occurredAt
 	});
+	const dailyEvaluationResult = evaluateAlertRules({
+		rules: dailyPerformanceAlertRules,
+		previousSnapshot: previousDailySnapshot,
+		nextSnapshot: nextDailySnapshot,
+		state: dailyPerformanceAlertState,
+		occurredAt
+	});
 
-	if (evaluationResult.events.length === 0) {
+	const dailyEvents = dailyEvaluationResult.events;
+	const dailyNotifications = dailyEvents.map((event) => createCriticalSyncNotification({
+		kind: "daily-performance-report",
+		message: event.message,
+		context: {
+			...event.context,
+			scheduledTime: nextDailySnapshot.scheduledTime
+		},
+		occurredAt: event.occurredAt
+	}));
+	const nextCriticalSyncNotifications = dailyNotifications.reduce((notifications, notification) => {
+		return appendCriticalSyncNotification({
+			existing: notifications,
+			notification
+		});
+	}, criticalSyncNotifications);
+
+	const allEvents = [...milestoneEvaluationResult.events, ...dailyEvents];
+
+	if (allEvents.length === 0) {
 		return {
 			activities,
-			criticalSyncNotifications,
-			milestoneAlertState: evaluationResult.state
+			criticalSyncNotifications: nextCriticalSyncNotifications,
+			milestoneAlertState: milestoneEvaluationResult.state,
+			dailyPerformanceAlertState: dailyEvaluationResult.state
 		};
 	}
 
 	const timestamp = new Date(occurredAt);
-	const newActivities = evaluationResult.events.map((event, index) => ({
+	const newActivities = allEvents.map((event, index) => ({
 		id: `activity-${timestamp.getTime()}-milestone-${index}`,
 		title: event.activityTitle,
 		detail: event.activityDetail,
@@ -5105,14 +5538,19 @@ function evaluateMilestoneAlertEvents({
 	}));
 
 	sendMilestoneCelebrationNotification({
-		events: evaluationResult.events,
+		events: milestoneEvaluationResult.events,
+		notificationPreferences
+	});
+	sendDailyPerformanceDigestNotification({
+		events: dailyEvents,
 		notificationPreferences
 	});
 
 	return {
 		activities: [...newActivities, ...activities],
-		criticalSyncNotifications,
-		milestoneAlertState: evaluationResult.state
+		criticalSyncNotifications: nextCriticalSyncNotifications,
+		milestoneAlertState: milestoneEvaluationResult.state,
+		dailyPerformanceAlertState: dailyEvaluationResult.state
 	};
 }
 
@@ -5143,7 +5581,8 @@ function createDefaultNotificationPreferenceState(): NotificationPreferenceState
 		pendingPermissionChange: null,
 		lastPermissionChangeAt: null,
 		lastChannelSyncAt: null,
-		statusMessage: "Notifications are disabled until permission is granted."
+		statusMessage: "Notifications are disabled until permission is granted.",
+		dailyReportScheduledTime: "09:00"
 	};
 }
 
@@ -5226,29 +5665,51 @@ function applyPendingNotificationPermissionChange({
 }
 
 async function requestRuntimeNotificationPermission(permission: NotificationPermissionState): Promise<NotificationPermissionState> {
-	if (permission !== "granted" || typeof window === "undefined") {
+	if (permission !== "granted") {
 		return permission;
 	}
 
-	const NotificationApi = (globalThis as any).Notification;
+	if (Platform.OS === "web") {
+		if (typeof window === "undefined") {
+			return permission;
+		}
 
-	if (!NotificationApi) {
-		return permission;
-	}
+		const NotificationApi = (globalThis as any).Notification;
 
-	if (NotificationApi.permission === "granted") {
-		return "granted";
-	}
+		if (!NotificationApi) {
+			return permission;
+		}
 
-	if (typeof NotificationApi.requestPermission !== "function") {
-		return permission;
+		if (NotificationApi.permission === "granted") {
+			return "granted";
+		}
+
+		if (typeof NotificationApi.requestPermission !== "function") {
+			return permission;
+		}
+
+		try {
+			const resolvedPermission = await NotificationApi.requestPermission();
+			return resolvedPermission === "granted" || resolvedPermission === "denied" ? resolvedPermission : permission;
+		} catch {
+			return NotificationApi.permission === "granted" ? "granted" : permission;
+		}
 	}
 
 	try {
-		const resolvedPermission = await NotificationApi.requestPermission();
-		return resolvedPermission === "granted" || resolvedPermission === "denied" ? resolvedPermission : permission;
+		const Notifications = await import("expo-notifications");
+		const existing = await Notifications.getPermissionsAsync();
+		const granted = existing.granted || existing.ios?.status === Notifications.IosAuthorizationStatus.PROVISIONAL;
+
+		if (granted) {
+			return "granted";
+		}
+
+		const requested = await Notifications.requestPermissionsAsync();
+		const resolved = requested.granted || requested.ios?.status === Notifications.IosAuthorizationStatus.PROVISIONAL;
+		return resolved ? "granted" : "denied";
 	} catch {
-		return NotificationApi.permission === "granted" ? "granted" : permission;
+		return permission;
 	}
 }
 
@@ -5259,36 +5720,19 @@ function sendMilestoneCelebrationNotification({
 	events: MilestoneAlertEvent[];
 	notificationPreferences?: NotificationPreferenceState;
 }) {
-	if (
-		typeof window === "undefined" ||
-		!notificationPreferences ||
-		notificationPreferences.permission !== "granted" ||
-		!notificationPreferences.preferenceEnabled ||
-		!notificationPreferences.channels["sync-digest"]
-	) {
-		return;
-	}
+	void events;
+	void notificationPreferences;
+}
 
-	const celebrationEvent = [...events].reverse().find((event) => event.kind === "milestone-net-worth");
-
-	if (!celebrationEvent) {
-		return;
-	}
-
-	const NotificationApi = (globalThis as any).Notification;
-
-	if (typeof NotificationApi !== "function" || NotificationApi.permission !== "granted") {
-		return;
-	}
-
-	try {
-		new NotificationApi("🎉 Portfolio milestone reached", {
-			body: celebrationEvent.activityDetail,
-			tag: "portfolio-milestone-celebration"
-		});
-	} catch {
-		// Ignore runtime notification failures and keep the activity feed as the source of truth.
-	}
+function sendDailyPerformanceDigestNotification({
+	events,
+	notificationPreferences
+}: {
+	events: DailyPerformanceAlertEvent[];
+	notificationPreferences?: NotificationPreferenceState;
+}) {
+	void events;
+	void notificationPreferences;
 }
 
 function createCriticalSyncNotification({
@@ -5329,10 +5773,10 @@ function createCriticalSyncNotification({
 			title: "Portfolio value milestone",
 			deepLink: "/(tabs)/dashboard?focus=portfolio-milestones"
 		},
-		"milestone-drawdown": {
-			title: "Portfolio drawdown milestone",
-			deepLink: "/(tabs)/dashboard?focus=portfolio-milestones"
-		}
+		"daily-performance-report": {
+			title: "Daily performance report",
+			deepLink: "/(tabs)/dashboard?focus=daily-performance"
+		},
 	};
 
 	const metadata = metadataByKind[kind];
@@ -5367,7 +5811,7 @@ function normalizeCriticalSyncNotification(notification: CriticalSyncNotificatio
 
 function sanitizeCriticalSyncNotifications(notifications: CriticalSyncNotification[]) {
 	return notifications
-		.filter((notification) => notification.kind !== "milestone-net-worth" && notification.kind !== "milestone-drawdown")
+		.filter((notification) => notification.kind !== "milestone-net-worth")
 		.map((notification) => normalizeCriticalSyncNotification(notification))
 		.sort((left, right) => toTimestamp(right.occurredAt) - toTimestamp(left.occurredAt))
 		.slice(0, 50);
@@ -5382,3 +5826,4 @@ function appendCriticalSyncNotification({
 }) {
 	return sanitizeCriticalSyncNotifications([notification, ...existing]);
 }
+

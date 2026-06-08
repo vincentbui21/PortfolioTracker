@@ -1,5 +1,5 @@
 import { useIsFocused } from "@react-navigation/native";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, Animated, Easing, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 
 import { FeedbackModal } from "@/src/components/feedback-modal";
@@ -17,18 +17,13 @@ export default function SettingsScreen() {
   const isReducedMotionEnabled = useReducedMotion();
   const authSession = usePortfolioStore((state) => state.authSession);
   const sessionGuardMessage = usePortfolioStore((state) => state.sessionGuardMessage);
-  const notificationPreferences = usePortfolioStore((state) => state.notificationPreferences);
   const backupAccountSyncArtifacts = usePortfolioStore((state) => state.backupAccountSyncArtifacts);
   const restoreAccountSyncArtifacts = usePortfolioStore((state) => state.restoreAccountSyncArtifacts);
-  const setNotificationPermission = usePortfolioStore((state) => state.setNotificationPermission);
-  const setNotificationPreferenceEnabled = usePortfolioStore((state) => state.setNotificationPreferenceEnabled);
-  const setNotificationChannelEnabled = usePortfolioStore((state) => state.setNotificationChannelEnabled);
 
   const [cloudBackupFeedback, setCloudBackupFeedback] = useState<string | null>(null);
   const [cloudActionDialog, setCloudActionDialog] = useState<{ title: string; message: string; guidance?: string | null } | null>(null);
-  const [notificationFeedback, setNotificationFeedback] = useState<string | null>(null);
-  const [pendingPermissionConfirm, setPendingPermissionConfirm] = useState<"unknown" | "granted" | "denied" | null>(null);
   const [pendingCloudAction, setPendingCloudAction] = useState<"backup" | "restore" | null>(null);
+  const settingsScrollRef = useRef<ScrollView | null>(null);
 
   const isCloudBackupConfigured = Boolean(
     (process.env.EXPO_PUBLIC_BACKUP_API_URL ?? "").trim() &&
@@ -79,65 +74,27 @@ export default function SettingsScreen() {
     }
   }
 
-  async function handleSetNotificationPermission(permission: "unknown" | "granted" | "denied", offlineGuardAcknowledged = false) {
-    setNotificationFeedback(null);
-    const result = await setNotificationPermission({ permission, offlineGuardAcknowledged });
-
-    if (!result.success && result.guardrail?.class === "guarded" && result.guardrail.requiresConfirmation) {
-      setPendingPermissionConfirm(permission);
-      setNotificationFeedback(result.error);
-      return;
-    }
-
-    if (!result.success) {
-      setNotificationFeedback(result.error);
-      return;
-    }
-
-    setPendingPermissionConfirm(null);
-    setNotificationFeedback(result.message);
-  }
-
-  async function handleSetNotificationPreferenceEnabled(enabled: boolean) {
-    setNotificationFeedback(null);
-    const result = await setNotificationPreferenceEnabled({ enabled });
-
-    if (!result.success) {
-      setNotificationFeedback(result.error);
-      return;
-    }
-
-    setNotificationFeedback(result.message);
-  }
-
-  async function handleSetNotificationChannelEnabled(channelId: "price-alerts" | "sync-digest", enabled: boolean) {
-    setNotificationFeedback(null);
-    const result = await setNotificationChannelEnabled({ channelId, enabled });
-
-    if (!result.success) {
-      setNotificationFeedback(result.error);
-      return;
-    }
-
-    setNotificationFeedback(result.message);
-  }
-
   return (
     <Screen
       eyebrow="Settings"
       title="Controls"
-      subtitle="Manage cloud backup and notification preferences."
+      subtitle="Manage cloud backup preferences."
       showHeader={false}
     >
-      <ScrollView contentContainerStyle={[styles.content, isExpanded && styles.contentExpanded]} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        ref={settingsScrollRef}
+        contentContainerStyle={[styles.content, isExpanded && styles.contentExpanded]}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+      >
         <AnimatedSection trigger={`trust-${authSession?.accountId ?? "guest"}`} isReducedMotionEnabled={isReducedMotionEnabled}>
           <TrustStrip />
         </AnimatedSection>
-        <AnimatedSection trigger={`header-${notificationPreferences.permission}`} delayMs={60} isReducedMotionEnabled={isReducedMotionEnabled}>
+        <AnimatedSection trigger={`header-${authSession?.accountId ?? "guest"}`} delayMs={60} isReducedMotionEnabled={isReducedMotionEnabled}>
           <View style={styles.pageHeader}>
             <Text style={styles.pageEyebrow}>Settings</Text>
             <Text style={styles.pageTitle}>Controls</Text>
-            <Text style={styles.pageSubtitle}>Manage cloud backup and notification preferences.</Text>
+            <Text style={styles.pageSubtitle}>Manage cloud backup preferences.</Text>
           </View>
         </AnimatedSection>
 
@@ -208,109 +165,6 @@ export default function SettingsScreen() {
           </GlassCard>
         </AnimatedSection>
 
-        <AnimatedSection trigger={`notifications-${notificationPreferences.permission}-${notificationPreferences.preferenceEnabled ? "on" : "off"}`} delayMs={220} isReducedMotionEnabled={isReducedMotionEnabled}>
-          <GlassCard
-          style={styles.card}
-          accessible
-          accessibilityRole="summary"
-          accessibilityLabel={`Notification settings. Permission ${notificationPreferences.permission}.`}
-          accessibilityHint="Manage notification permission, preference state, and channels."
-        >
-          <Text style={styles.cardTitle}>Notification settings</Text>
-          <Text style={styles.cardBody}>
-            Permission: {notificationPreferences.permission} • Preferences: {notificationPreferences.preferenceEnabled ? "enabled" : "disabled"}
-          </Text>
-          <Text style={styles.hintText}>{notificationPreferences.statusMessage ?? "Notification status is idle."}</Text>
-
-          <View style={styles.toggleGroup}>
-            <View style={styles.toggleRow}>
-              <View style={styles.toggleMeta}>
-                <Text style={styles.channelTitle}>Notification access</Text>
-                <Text style={styles.channelDetail}>{notificationPreferences.permission === "granted" ? "Allowed" : "Tap to allow alerts"}</Text>
-              </View>
-              <Pressable
-                onPress={() => {
-                  void handleSetNotificationPermission(notificationPreferences.permission === "granted" ? "denied" : "granted");
-                }}
-                style={({ pressed }) => [styles.toggle, notificationPreferences.permission === "granted" ? styles.toggleEnabled : undefined, pressed ? styles.togglePressed : undefined]}
-                accessibilityRole="switch"
-                accessibilityState={{ checked: notificationPreferences.permission === "granted" }}
-                accessibilityLabel="Toggle notification access"
-              >
-                <Text style={[styles.toggleText, notificationPreferences.permission === "granted" ? styles.toggleTextEnabled : undefined]}>
-                  {notificationPreferences.permission === "granted" ? "On" : "Off"}
-                </Text>
-              </Pressable>
-            </View>
-
-            <View style={styles.toggleRow}>
-              <View style={styles.toggleMeta}>
-                <Text style={styles.channelTitle}>Alerts enabled</Text>
-                <Text style={styles.channelDetail}>{notificationPreferences.preferenceEnabled ? "Portfolio alerts are active" : "Portfolio alerts are muted"}</Text>
-              </View>
-              <Pressable
-                onPress={() => {
-                  void handleSetNotificationPreferenceEnabled(!notificationPreferences.preferenceEnabled);
-                }}
-                style={({ pressed }) => [styles.toggle, notificationPreferences.preferenceEnabled ? styles.toggleEnabled : undefined, pressed ? styles.togglePressed : undefined]}
-                accessibilityRole="switch"
-                accessibilityState={{ checked: notificationPreferences.preferenceEnabled }}
-                accessibilityLabel="Toggle portfolio alerts"
-              >
-                <Text style={[styles.toggleText, notificationPreferences.preferenceEnabled ? styles.toggleTextEnabled : undefined]}>
-                  {notificationPreferences.preferenceEnabled ? "On" : "Off"}
-                </Text>
-              </Pressable>
-            </View>
-          </View>
-
-          {pendingPermissionConfirm ? (
-            <View style={styles.confirmCard}>
-              <Text style={styles.hintText}>Offline guarded change pending confirmation for {pendingPermissionConfirm} permission.</Text>
-              <Pressable
-                onPress={() => {
-                  void handleSetNotificationPermission(pendingPermissionConfirm, true);
-                }}
-                style={({ pressed }) => [styles.primaryAction, pressed ? styles.actionPressed : undefined]}
-                accessibilityRole="button"
-                accessibilityLabel="Confirm offline notification permission change"
-              >
-                <Text style={styles.primaryActionText}>Confirm offline change</Text>
-              </Pressable>
-            </View>
-          ) : null}
-
-          <View style={styles.channelList}>
-            {(["price-alerts", "sync-digest"] as const).map((channelId) => {
-              const enabled = notificationPreferences.channels[channelId];
-              const registration = notificationPreferences.channelRegistrations[channelId];
-
-              return (
-                <View key={channelId} style={styles.toggleRow}>
-                  <View style={styles.toggleMeta}>
-                    <Text style={styles.channelTitle}>{channelId === "price-alerts" ? "Price alerts" : "Sync digest"}</Text>
-                    <Text style={styles.channelDetail}>{enabled ? "Enabled" : "Disabled"} • {registration.registered ? "Registered" : registration.status === "pending" ? "Pending" : "Not registered"}</Text>
-                  </View>
-                  <Pressable
-                    onPress={() => {
-                      void handleSetNotificationChannelEnabled(channelId, !enabled);
-                    }}
-                    style={({ pressed }) => [styles.toggle, enabled ? styles.toggleEnabled : undefined, pressed ? styles.togglePressed : undefined, !authSession ? styles.actionDisabled : undefined]}
-                    disabled={!authSession}
-                    accessibilityRole="switch"
-                    accessibilityState={{ checked: enabled }}
-                    accessibilityLabel={`${enabled ? "Disable" : "Enable"} ${channelId} channel`}
-                  >
-                    <Text style={[styles.toggleText, enabled ? styles.toggleTextEnabled : undefined]}>{enabled ? "On" : "Off"}</Text>
-                  </Pressable>
-                </View>
-              );
-            })}
-          </View>
-
-          {notificationFeedback ? <Text style={styles.feedbackText}>{notificationFeedback}</Text> : null}
-          </GlassCard>
-        </AnimatedSection>
         <FeedbackModal
           visible={Boolean(cloudActionDialog)}
           title={cloudActionDialog?.title ?? "Cloud backup"}
@@ -323,6 +177,8 @@ export default function SettingsScreen() {
     </Screen>
   );
 }
+
+// ─── Animated Section ────────────────────────────────────────────────────────
 
 function AnimatedSection({
   children,
@@ -400,6 +256,9 @@ function getSectionRevealStyle(progress: Animated.Value) {
 }
 
 const styles = StyleSheet.create({
+  flexFill: {
+    flex: 1
+  },
   content: {
     gap: spacing.md,
     paddingBottom: spacing.xxl
@@ -647,5 +506,35 @@ const styles = StyleSheet.create({
   channelDetail: {
     color: colors.textMuted,
     ...typography.body
+  },
+  timeDisplayRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.md,
+    marginVertical: spacing.md,
+    borderWidth: 1,
+    borderColor: colors.divider,
+    borderRadius: radius.md,
+    padding: spacing.sm,
+    backgroundColor: colors.surfaceMuted
+  },
+  timeInputMeta: {
+    flex: 1,
+    gap: spacing.xs
+  },
+  timeDisplayBadge: {
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.primaryAction,
+    backgroundColor: "rgba(200,255,46,0.1)"
+  },
+  timeDisplayText: {
+    color: colors.primaryAction,
+    fontSize: 18,
+    fontWeight: "700",
+    fontVariant: ["tabular-nums"],
+    letterSpacing: 1
   }
 });

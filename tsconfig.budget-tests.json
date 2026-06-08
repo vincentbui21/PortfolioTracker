@@ -18,8 +18,14 @@
   },
   "include": [
     "src/state/spending-budget.ts",
+    "src/state/display-currency.ts",
     "src/state/use-portfolio-store.ts",
     "src/state/spending-budget.spec.ts",
+    "src/state/display-currency.spec.ts",
+    "src/features/dashboard/display-currency-selector.ts",
+    "src/features/dashboard/display-currency-selector.spec.ts",
+    "src/features/dashboard/display-currency-conversion.ts",
+    "src/features/dashboard/display-currency-conversion.spec.ts",
     "src/data/**/*.ts"
   ],
   "exclude": [

@@ -1,8 +1,5 @@
 ---
 SyncedAt: {{SYNCED_AT}}
-Organization: {{ORG_URL}}
-Project: {{PROJECT}}
-Mode: {{SYNC_MODE}}
 TaskId: {{WORK_ITEM_ID}}
 TaskType: {{WORK_ITEM_TYPE}}
 TaskName: {{TASK_NAME}}

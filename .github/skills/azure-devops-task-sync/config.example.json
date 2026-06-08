@@ -1,0 +1,9 @@
+{
+  "organizationUrl": "https://dev.azure.com/your-org/",
+  "assigneeEmails": [
+    "first.user@company.com",
+    "second.user@company.com"
+  ],
+  "defaultAssigneeEmail": "first.user@company.com",
+  "defaultProject": ""
+}

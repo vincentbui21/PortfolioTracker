@@ -88,7 +88,10 @@ const STOOQ_SYMBOL_ALIASES: Record<string, string[]> = {
   DCDS: ["dcds"]
 };
 
-const YAHOO_SYMBOL_ALIASES: Record<string, string[]> = {};
+const YAHOO_SYMBOL_ALIASES: Record<string, string[]> = {
+  // VN100 does not resolve directly on Yahoo; prefer the VN100-tracking ETF first.
+  VN100: ["FUEVN100.VN", "FUEIP100.VN", "E1VFVN30.VN", "FUEMAV30.VN", "FUEVFVND.VN", "FUESSV30.VN", "FUEMAVND.VN"]
+};
 
 function normalizeSymbol(symbol: string) {
   return symbol.trim().toUpperCase();
@@ -809,6 +812,15 @@ export async function fetchMarketQuotes(symbols: string[], timeoutMs = 5000): Pr
 export function summarizeQuoteHealth(quotes: MarketQuote[]) {
   const delayedSymbols = quotes.filter((quote) => quote.status === "delayed").map((quote) => quote.symbol);
   const unavailableSymbols = quotes.filter((quote) => quote.status === "unavailable").map((quote) => quote.symbol);
+
+  if (unavailableSymbols.length > 0 && delayedSymbols.length > 0) {
+    return {
+      label: "Unavailable pricing",
+      message: `Live pricing unavailable for ${unavailableSymbols.join(", ")}. Delayed pricing for ${delayedSymbols.join(", ")}. Using last known values where needed.`,
+      status: "unavailable" as const,
+      symbols: [...unavailableSymbols, ...delayedSymbols]
+    };
+  }
 
   if (unavailableSymbols.length > 0) {
     return {

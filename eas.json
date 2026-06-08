@@ -17,6 +17,14 @@
         "buildType": "apk"
       }
     },
+    "preview-ui": {
+      "channel": "preview-ui",
+      "distribution": "internal",
+      "developmentClient": false,
+      "android": {
+        "buildType": "apk"
+      }
+    },
     "production": {
       "channel": "production",
       "autoIncrement": true,

@@ -23,6 +23,19 @@ import {
   type QuantityUnit
 } from "@/src/data/asset-units";
 import { EARLY_WITHDRAWAL_ANNUAL_RATE_PERCENT, deriveCashPosition, estimateCashWithdrawal, type CashMaturityLine } from "@/src/data/cash-interest";
+import { DISPLAY_CURRENCY_OPTIONS } from "@/src/state/display-currency";
+import {
+  buildDisplayCurrencySelectorA11yLabel,
+  buildDisplayCurrencySelectorHint
+} from "@/src/features/dashboard/display-currency-selector";
+import {
+  convertVndToDisplayValue,
+  formatConversionRateLine,
+  formatDisplayCurrencySigned,
+  formatDisplayCurrencyValue,
+  getDisplayCurrencySymbol,
+  resolveConversionRateState
+} from "@/src/features/dashboard/display-currency-conversion";
 
 type GuardedConfirmationState = {
   action: "edit" | "delete";
@@ -70,7 +83,9 @@ export default function DashboardScreen() {
   const sellTransactions = usePortfolioStore((state) => state.sellTransactions);
   const guardedOfflineQueue = usePortfolioStore((state) => state.guardedOfflineQueue);
   const selectedAssetClass = usePortfolioStore((state) => state.selectedAssetClass);
+  const selectedDisplayCurrency = usePortfolioStore((state) => state.selectedDisplayCurrency);
   const setSelectedAssetClass = usePortfolioStore((state) => state.setSelectedAssetClass);
+  const setSelectedDisplayCurrency = usePortfolioStore((state) => state.setSelectedDisplayCurrency);
   const assetClassSummaries = usePortfolioStore((state) => state.assetClassSummaries);
   const isReducedMotionEnabled = useReducedMotion();
   const isTablet = width >= breakpoints.tablet;
@@ -196,6 +211,24 @@ export default function DashboardScreen() {
       }
     ];
   }, [assetClassSummaries, holdings]);
+  const conversionRateState = useMemo(() => resolveConversionRateState({
+    selectedDisplayCurrency,
+    lastUpdatedAt,
+    refreshError: visibleRefreshError
+  }), [lastUpdatedAt, selectedDisplayCurrency, visibleRefreshError]);
+  const dashboardDisplayCurrency = conversionRateState.effectiveCurrency;
+  const dashboardHeroTotal = useMemo(() => (
+    convertVndToDisplayValue(totalValue, dashboardDisplayCurrency, conversionRateState.rates)
+  ), [conversionRateState.rates, dashboardDisplayCurrency, totalValue]);
+  const dashboardCombinedGainLoss = useMemo(() => (
+    convertVndToDisplayValue(combinedGainLoss, dashboardDisplayCurrency, conversionRateState.rates)
+  ), [combinedGainLoss, conversionRateState.rates, dashboardDisplayCurrency]);
+  const convertedInvestedByAssetType = useMemo(() => (
+    investedByAssetType.map((assetType) => ({
+      ...assetType,
+      displayAmount: convertVndToDisplayValue(assetType.amount, dashboardDisplayCurrency, conversionRateState.rates)
+    }))
+  ), [conversionRateState.rates, dashboardDisplayCurrency, investedByAssetType]);
   const refreshStatusMessage = getRefreshStatusMessage({
     isRefreshing,
     isDataStale,
@@ -285,9 +318,43 @@ export default function DashboardScreen() {
     line.status === "matured" || getDaysUntilDate(line.maturityDate) <= 7
   )), [cashPositionSummary]);
   const nextCashActionLine = actionableCashLines[0] ?? null;
+  const selectedAssetDisplayValue = useMemo(() => convertVndToDisplayValue(
+    selectedAssetClassSummary.key === "cash" ? cashPositionSummary.currentValue : selectedAssetClassSummary.value,
+    dashboardDisplayCurrency,
+    conversionRateState.rates
+  ), [cashPositionSummary.currentValue, conversionRateState.rates, dashboardDisplayCurrency, selectedAssetClassSummary.key, selectedAssetClassSummary.value]);
+  const selectedAssetDisplayGainLoss = useMemo(() => convertVndToDisplayValue(
+    selectedAssetClassSummary.gainLoss,
+    dashboardDisplayCurrency,
+    conversionRateState.rates
+  ), [conversionRateState.rates, dashboardDisplayCurrency, selectedAssetClassSummary.gainLoss]);
+  const selectedAssetEstimatedProfit = useMemo(() => convertVndToDisplayValue(
+    cashPositionSummary.estimatedProfit,
+    dashboardDisplayCurrency,
+    conversionRateState.rates
+  ), [cashPositionSummary.estimatedProfit, conversionRateState.rates, dashboardDisplayCurrency]);
+  const nextCashActionLineDisplayProfit = useMemo(() => (
+    nextCashActionLine
+      ? convertVndToDisplayValue(nextCashActionLine.estimatedProfit, dashboardDisplayCurrency, conversionRateState.rates)
+      : null
+  ), [conversionRateState.rates, dashboardDisplayCurrency, nextCashActionLine]);
   const hasAuthenticatedSession = Boolean(authSession?.accountId);
   const isActionFeedbackVisible = isLocalActionPending || Boolean(pendingActionLabel);
   const actionFeedbackLabel = pendingActionLabel ?? "Working on your request...";
+  const currencySelectorHint = buildDisplayCurrencySelectorHint();
+  const [isDisplayCurrencyModalVisible, setIsDisplayCurrencyModalVisible] = useState(false);
+  const [pendingDisplayCurrency, setPendingDisplayCurrency] = useState(selectedDisplayCurrency);
+  const pendingCurrencyRateState = useMemo(() => resolveConversionRateState({
+    selectedDisplayCurrency: pendingDisplayCurrency,
+    lastUpdatedAt,
+    refreshError: visibleRefreshError
+  }), [lastUpdatedAt, pendingDisplayCurrency, visibleRefreshError]);
+  const pendingCurrencyRateLine = useMemo(() => formatConversionRateLine({
+    currency: pendingDisplayCurrency,
+    rates: pendingCurrencyRateState.rates,
+    updatedAt: pendingCurrencyRateState.updatedAt
+  }), [pendingCurrencyRateState.rates, pendingCurrencyRateState.updatedAt, pendingDisplayCurrency]);
+  const canSavePendingDisplayCurrency = pendingCurrencyRateState.health === "native" || pendingCurrencyRateState.health === "available";
   const isCloudBackupConfigured = Boolean(
     (process.env.EXPO_PUBLIC_BACKUP_API_URL ?? "").trim() &&
     (process.env.EXPO_PUBLIC_BACKUP_SECRET ?? "").trim()
@@ -771,7 +838,7 @@ export default function DashboardScreen() {
             </AnimatedSection>
 
             <AnimatedSection
-              trigger={`hero-${Math.round(totalValue)}-${Math.round(combinedGainLoss)}`}
+              trigger={`hero-${Math.round(dashboardHeroTotal)}-${Math.round(dashboardCombinedGainLoss)}`}
               delayMs={110}
               durationMs={640}
               isReducedMotionEnabled={isReducedMotionEnabled}
@@ -780,15 +847,33 @@ export default function DashboardScreen() {
                 style={styles.heroCard}
                 accessible
                 accessibilityRole="summary"
-                accessibilityLabel={`Total asset value ${formatCurrencyValue(totalValue, { minimumFractionDigits: 0, maximumFractionDigits: 0 })}. Portfolio ${combinedGainLoss >= 0 ? "profit" : "loss"} ${formatCurrencyValue(Math.abs(combinedGainLoss))} with ${Math.abs(combinedGainLossPercent).toFixed(2)} percent change.`}
+                accessibilityLabel={`Total asset value ${formatDisplayCurrencyValue(dashboardHeroTotal, dashboardDisplayCurrency, { minimumFractionDigits: 0, maximumFractionDigits: 0 })}. Portfolio ${combinedGainLoss >= 0 ? "profit" : "loss"} ${formatDisplayCurrencyValue(Math.abs(dashboardCombinedGainLoss), dashboardDisplayCurrency)} with ${Math.abs(combinedGainLossPercent).toFixed(2)} percent change.`}
                 accessibilityHint="Primary valuation card with the latest portfolio total and daily change."
               >
-              <Text style={styles.heroLabel}>Total asset</Text>
-              <CountUpMoneyText value={totalValue} variant="large" isReducedMotionEnabled={isReducedMotionEnabled} style={styles.heroValue} />
+              <View style={styles.heroHeaderRow}>
+                <Text style={styles.heroLabel}>Total asset</Text>
+                <Pressable
+                  onPress={() => {
+                    setPendingDisplayCurrency(selectedDisplayCurrency);
+                    setIsDisplayCurrencyModalVisible(true);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel={buildDisplayCurrencySelectorA11yLabel(selectedDisplayCurrency, true)}
+                  accessibilityHint={currencySelectorHint}
+                  style={({ pressed }) => [
+                    styles.currencyTrigger,
+                    pressed && !isReducedMotionEnabled ? styles.currencySelectorOptionPressed : undefined
+                  ]}
+                  hitSlop={8}
+                >
+                  <Text style={styles.currencyTriggerText}>{getDisplayCurrencySymbol(selectedDisplayCurrency)}</Text>
+                </Pressable>
+              </View>
+              <CountUpMoneyText value={dashboardHeroTotal} currency={dashboardDisplayCurrency} variant="large" isReducedMotionEnabled={isReducedMotionEnabled} style={styles.heroValue} />
 
               <View style={styles.heroPerformanceRow}>
                 <MoneyText tone={portfolioPerformanceTone} variant="medium" style={styles.heroPerformanceValue}>
-                  {formatCurrencySigned(combinedGainLoss)}
+                  {formatDisplayCurrencySigned(dashboardCombinedGainLoss, dashboardDisplayCurrency)}
                 </MoneyText>
                 <View
                   style={[
@@ -808,15 +893,14 @@ export default function DashboardScreen() {
               <View style={styles.heroDivider} />
 
               <View style={styles.investedList}>
-                {investedByAssetType.map((assetType) => (
+                {convertedInvestedByAssetType.map((assetType) => (
                   <View key={assetType.key} style={styles.investedRow}>
                     <View style={styles.investedLabelWrap}>
                       <View style={[styles.investedDot, { backgroundColor: assetType.color }]} />
                       <Text style={styles.investedLabel}>{assetType.label}</Text>
                     </View>
                     <MoneyText variant="medium" style={styles.investedAmount}>
-                      {formatCurrencyNumber(assetType.amount)}
-                      <Text style={styles.investedAmountCurrency}> ₫</Text>
+                      {formatDisplayCurrencyValue(assetType.displayAmount, dashboardDisplayCurrency)}
                     </MoneyText>
                   </View>
                 ))}
@@ -898,6 +982,88 @@ export default function DashboardScreen() {
               actionLabel="Done"
               onClose={() => setCompletionDialog(null)}
             />
+
+            <Modal
+              animationType="fade"
+              transparent
+              visible={isDisplayCurrencyModalVisible}
+              onRequestClose={() => setIsDisplayCurrencyModalVisible(false)}
+            >
+              <View style={styles.refreshDialogOverlay}>
+                <GlassCard style={styles.guardrailModalCard} accessible accessibilityRole="alert" accessibilityLabel="Choose display currency">
+                  <Text style={styles.guardrailTitle}>Choose display currency</Text>
+                  <Text
+                    style={[
+                      styles.currencyValidationMessage,
+                      canSavePendingDisplayCurrency ? styles.currencyValidationMessageSuccess : styles.currencyValidationMessageError
+                    ]}
+                    accessibilityRole="text"
+                    accessibilityLiveRegion="polite"
+                  >
+                    {canSavePendingDisplayCurrency
+                      ? pendingCurrencyRateState.health === "native"
+                        ? "VND selected. Native source currency."
+                        : pendingCurrencyRateLine ?? `Conversion rate available for ${pendingDisplayCurrency}.`
+                      : `${pendingCurrencyRateState.reason ?? "Conversion API check failed."} Choose another option.`}
+                  </Text>
+                  <View style={styles.currencyModalOptionsRow} accessibilityRole="radiogroup" accessibilityLabel="Currency options">
+                    {DISPLAY_CURRENCY_OPTIONS.map((currencyOption) => {
+                      const isSelected = pendingDisplayCurrency === currencyOption;
+
+                      return (
+                        <Pressable
+                          key={currencyOption}
+                          onPress={() => setPendingDisplayCurrency(currencyOption)}
+                          accessibilityRole="radio"
+                          accessibilityState={{ selected: isSelected }}
+                          accessibilityLabel={buildDisplayCurrencySelectorA11yLabel(currencyOption, isSelected)}
+                          style={({ pressed }) => [
+                            styles.currencySelectorOption,
+                            isSelected ? styles.currencySelectorOptionSelected : styles.currencySelectorOptionUnselected,
+                            pressed && !isReducedMotionEnabled ? styles.currencySelectorOptionPressed : undefined
+                          ]}
+                        >
+                          <Text style={isSelected ? styles.currencySelectorOptionTextSelected : styles.currencySelectorOptionText}>
+                            {getDisplayCurrencySymbol(currencyOption)}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                  <View style={styles.guardrailActions}>
+                    <Pressable
+                      onPress={() => setIsDisplayCurrencyModalVisible(false)}
+                      style={({ pressed }) => [styles.guardrailCancelAction, pressed && !isReducedMotionEnabled ? styles.inlineActionPressed : undefined]}
+                      accessibilityRole="button"
+                      accessibilityLabel="Cancel display currency selection"
+                    >
+                      <Text style={styles.guardrailCancelText}>Cancel</Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => {
+                        if (!canSavePendingDisplayCurrency) {
+                          return;
+                        }
+
+                        setSelectedDisplayCurrency(pendingDisplayCurrency);
+                        setIsDisplayCurrencyModalVisible(false);
+                      }}
+                      disabled={!canSavePendingDisplayCurrency}
+                      style={({ pressed }) => [
+                        styles.guardrailConfirmAction,
+                        !canSavePendingDisplayCurrency ? styles.guardrailConfirmActionDisabled : undefined,
+                        pressed && canSavePendingDisplayCurrency && !isReducedMotionEnabled ? styles.inlineActionPressed : undefined
+                      ]}
+                      accessibilityRole="button"
+                      accessibilityState={{ disabled: !canSavePendingDisplayCurrency }}
+                      accessibilityLabel="Save display currency"
+                    >
+                      <Text style={styles.guardrailConfirmText}>Save</Text>
+                    </Pressable>
+                  </View>
+                </GlassCard>
+              </View>
+            </Modal>
             <Modal
               animationType="fade"
               transparent
@@ -1026,8 +1192,8 @@ export default function DashboardScreen() {
                     accessible
                     accessibilityRole="summary"
                     accessibilityLabel={selectedAssetClassSummary.key === "cash"
-                      ? `${selectedAssetClassSummary.label} value ${formatCurrencyValue(cashPositionSummary.currentValue)}. Profit or loss ${selectedAssetClassSummary.gainLoss >= 0 ? "gain" : "loss"} ${formatCurrencyValue(Math.abs(selectedAssetClassSummary.gainLoss))}, ${formatPercentSigned(getAssetSummaryGainLossPercent(selectedAssetClassSummary))}. Estimated upcoming profit ${formatCurrencyValue(cashPositionSummary.estimatedProfit)}.`
-                      : `${selectedAssetClassSummary.label} value ${formatCurrencyValue(selectedAssetClassSummary.value)}. Profit or loss ${selectedAssetClassSummary.gainLoss >= 0 ? "gain" : "loss"} ${formatCurrencyValue(Math.abs(selectedAssetClassSummary.gainLoss))}, ${formatPercentSigned(getAssetSummaryGainLossPercent(selectedAssetClassSummary))}.`}
+                      ? `${selectedAssetClassSummary.label} value ${formatDisplayCurrencyValue(selectedAssetDisplayValue, dashboardDisplayCurrency)}. Profit or loss ${selectedAssetClassSummary.gainLoss >= 0 ? "gain" : "loss"} ${formatDisplayCurrencyValue(Math.abs(selectedAssetDisplayGainLoss), dashboardDisplayCurrency)}, ${formatPercentSigned(getAssetSummaryGainLossPercent(selectedAssetClassSummary))}. Estimated upcoming profit ${formatDisplayCurrencyValue(selectedAssetEstimatedProfit, dashboardDisplayCurrency)}.`
+                      : `${selectedAssetClassSummary.label} value ${formatDisplayCurrencyValue(selectedAssetDisplayValue, dashboardDisplayCurrency)}. Profit or loss ${selectedAssetClassSummary.gainLoss >= 0 ? "gain" : "loss"} ${formatDisplayCurrencyValue(Math.abs(selectedAssetDisplayGainLoss), dashboardDisplayCurrency)}, ${formatPercentSigned(getAssetSummaryGainLossPercent(selectedAssetClassSummary))}.`}
                     accessibilityHint={Platform.OS === "web" ? undefined : "Selected asset-class summary for value and profit context."}
                   >
                     <View>
@@ -1045,8 +1211,7 @@ export default function DashboardScreen() {
                           adjustsFontSizeToFit
                           minimumFontScale={0.68}
                         >
-                          {formatCurrencyNumber(selectedAssetClassSummary.key === "cash" ? cashPositionSummary.currentValue : selectedAssetClassSummary.value)}
-                          <Text style={styles.assetMetricCurrency}> ₫</Text>
+                          {formatDisplayCurrencyValue(selectedAssetDisplayValue, dashboardDisplayCurrency)}
                         </MoneyText>
                         <Text style={styles.assetMetricTimestamp}>{assetValueTimeLabels[selectedAssetClassSummary.key] ?? `${selectedAssetClassSummary.label} value time: ${formatAssetValueTime(lastUpdatedAt)}`}</Text>
                       </View>
@@ -1065,8 +1230,7 @@ export default function DashboardScreen() {
                             adjustsFontSizeToFit
                             minimumFontScale={0.8}
                           >
-                            {formatCurrencyNumber(Math.abs(selectedAssetClassSummary.gainLoss))}
-                            <Text style={styles.assetMetricCurrency}> ₫</Text>
+                            {formatDisplayCurrencyValue(Math.abs(selectedAssetDisplayGainLoss), dashboardDisplayCurrency)}
                           </MoneyText>
                           <View
                             style={[
@@ -1091,10 +1255,10 @@ export default function DashboardScreen() {
                                   pressed && !isReducedMotionEnabled ? styles.inlineActionPressed : undefined
                                 ]}
                                 accessibilityRole="button"
-                                accessibilityLabel={`Cash estimated profit ${formatCurrencyNumber(nextCashActionLine.estimatedProfit)} đồng on ${formatDisplayDate(nextCashActionLine.maturityDate)}`}
+                                accessibilityLabel={`Cash estimated profit ${formatDisplayCurrencyValue(nextCashActionLineDisplayProfit ?? 0, dashboardDisplayCurrency)} on ${formatDisplayDate(nextCashActionLine.maturityDate)}`}
                               >
                                 <Text style={styles.cashSummaryInlineValue}>
-                                  {formatCurrencyNumber(nextCashActionLine.estimatedProfit)} ₫ · {formatDisplayDate(nextCashActionLine.maturityDate)}
+                                  {formatDisplayCurrencyValue(nextCashActionLineDisplayProfit ?? 0, dashboardDisplayCurrency)} · {formatDisplayDate(nextCashActionLine.maturityDate)}
                                 </Text>
                               </Pressable>
                             ) : (
@@ -1881,12 +2045,14 @@ function useCountUpValue(value: number, isReducedMotionEnabled: boolean, duratio
 
 function CountUpMoneyText({
   value,
+  currency,
   tone = "default",
   variant = "medium",
   isReducedMotionEnabled,
   style
 }: {
   value: number;
+  currency: (typeof DISPLAY_CURRENCY_OPTIONS)[number];
   tone?: "default" | "gain" | "loss" | "muted" | "primary";
   variant?: "large" | "medium" | "small";
   isReducedMotionEnabled: boolean;
@@ -1896,8 +2062,7 @@ function CountUpMoneyText({
 
   return (
     <MoneyText tone={tone} variant={variant} style={style}>
-      {formatCurrencyNumber(displayValue, { minimumFractionDigits: 0, maximumFractionDigits: 0 })}
-      <Text style={styles.heroValueCurrency}> ₫</Text>
+      {formatDisplayCurrencyValue(displayValue, currency, { minimumFractionDigits: 0, maximumFractionDigits: 0 })}
     </MoneyText>
   );
 }
@@ -2401,8 +2566,61 @@ const styles = StyleSheet.create({
   },
   heroLabel: {
     color: colors.textMuted,
-    marginBottom: spacing.sm,
     ...typography.eyebrow
+  },
+  heroHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: spacing.sm,
+    gap: spacing.md
+  },
+  currencyTrigger: {
+    minHeight: touchTargets.minimum,
+    minWidth: touchTargets.minimum,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.primaryAction,
+    backgroundColor: "rgba(103, 212, 255, 0.12)",
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: spacing.md
+  },
+  currencyTriggerText: {
+    color: colors.primaryAction,
+    ...typography.label
+  },
+  currencyModalOptionsRow: {
+    flexDirection: "row",
+    gap: spacing.sm,
+    flexWrap: "wrap"
+  },
+  currencySelectorOption: {
+    minHeight: touchTargets.minimum,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    paddingHorizontal: spacing.md,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  currencySelectorOptionUnselected: {
+    backgroundColor: colors.surfaceMuted,
+    borderColor: colors.divider
+  },
+  currencySelectorOptionSelected: {
+    backgroundColor: "rgba(103, 212, 255, 0.16)",
+    borderColor: colors.primaryAction
+  },
+  currencySelectorOptionPressed: {
+    transform: [{ scale: 0.98 }]
+  },
+  currencySelectorOptionText: {
+    color: colors.textMuted,
+    ...typography.label
+  },
+  currencySelectorOptionTextSelected: {
+    color: colors.primaryAction,
+    ...typography.label
   },
   heroValue: {
     color: colors.text,
@@ -2586,6 +2804,23 @@ const styles = StyleSheet.create({
     color: colors.textMuted,
     ...typography.body
   },
+  currencyValidationMessage: {
+    borderRadius: radius.md,
+    borderWidth: 1,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    ...typography.body
+  },
+  currencyValidationMessageSuccess: {
+    color: colors.text,
+    backgroundColor: "rgba(124, 255, 138, 0.12)",
+    borderColor: "rgba(124, 255, 138, 0.35)"
+  },
+  currencyValidationMessageError: {
+    color: colors.text,
+    backgroundColor: "rgba(255, 107, 122, 0.16)",
+    borderColor: "rgba(255, 107, 122, 0.42)"
+  },
   guardrailActions: {
     flexDirection: "row",
     gap: spacing.sm,
@@ -2599,6 +2834,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.lg,
     alignItems: "center",
     justifyContent: "center"
+  },
+  guardrailConfirmActionDisabled: {
+    backgroundColor: colors.surfaceMuted,
+    borderWidth: 1,
+    borderColor: colors.divider,
+    opacity: 0.75
   },
   guardrailCancelAction: {
     minHeight: touchTargets.minimum,

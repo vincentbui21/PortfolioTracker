@@ -1,0 +1,1 @@
+az boards query --org "{{ORG_URL}}" --project "{{PROJECT_ARG}}" --wiql "SELECT [System.Id] FROM WorkItems WHERE [System.AssignedTo] = '{{ASSIGNEE_EMAIL}}' AND [System.TeamProject] = '{{PROJECT_WIQL}}' ORDER BY [System.ChangedDate] DESC" --output json

@@ -9,6 +9,7 @@ node_modules/
 dist/
 web-build/
 .tmp-*/
+.task-sync/
 
 # Local environment files
 .env
@@ -23,3 +24,4 @@ android/build/
 
 expo-env.d.ts
 # @end expo-cli
+

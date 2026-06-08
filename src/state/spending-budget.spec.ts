@@ -50,6 +50,14 @@ function loadBudgetStore() {
     };
 
     moduleLoader._load = function loadBudgetSpecModule(request: string, parent: unknown, isMain: boolean) {
+      if (request === "react-native") {
+        return {
+          Platform: {
+            OS: "web"
+          }
+        };
+      }
+
       if (request === "@react-native-async-storage/async-storage") {
         const storage = new Map<string, string>();
         return {
