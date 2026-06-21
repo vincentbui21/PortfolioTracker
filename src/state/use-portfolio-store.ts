@@ -817,7 +817,7 @@ function mergeMarketQuotesIntoHoldings({
 			return {
 				...holding,
 				pricingStatus: "unavailable",
-				pricingUpdatedAt: asOf,
+				pricingUpdatedAt: holding.pricingUpdatedAt ?? asOf,
 				pricingSource: null,
 				pricingNote: "No pricing quote returned. Using the previous value."
 			};
@@ -827,7 +827,7 @@ function mergeMarketQuotesIntoHoldings({
 			return {
 				...holding,
 				pricingStatus: quote.status,
-				pricingUpdatedAt: quote.asOf ?? asOf,
+				pricingUpdatedAt: quote.asOf ?? holding.pricingUpdatedAt ?? asOf,
 				pricingSource: quote.source,
 				pricingNote: quote.note
 			};

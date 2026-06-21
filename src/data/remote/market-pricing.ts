@@ -24,12 +24,9 @@ const DRAGON_CAPITAL_DCDS_DIRECT_URL = "https://www.dragoncapital.com.vn/individ
 const DCDS_BING_SEARCH_URL = "https://www.bing.com/search?q=DCDS+NAV+Dragon+Capital";
 const DCDS_SMONEY_URL = "https://smoney.com.vn/quy-dau-tu/DCDS";
 const DCDS_VNFUNDS_URL = "https://vnfunds.vercel.app/hieu-suat-quy/dcds/";
-const DCDS_LAST_KNOWN_NAV = 102530.31;
-const DCDS_LAST_KNOWN_NAV_AS_OF = "2026-04-15T00:00:00Z";
+const DOJI_GOLD_XML_FEED_URL = "https://update.giavang.doji.vn/banggia/doji_92411/92411";
 const DOJI_GOLD_PRICE_URL = "https://giavang.doji.vn/";
 const DOJI_GOLD_MIRROR_URL = "https://r.jina.ai/http://giavang.doji.vn/";
-const DOJI_LAST_KNOWN_BUY_PRICE = 169800000;
-const DOJI_LAST_KNOWN_AS_OF = "2026-04-15T17:37:00+07:00";
 
 const DCDS_SOURCE_ATTEMPTS = [
   {
@@ -241,6 +238,89 @@ function scaleDojiBoardPrice(rawValue: string) {
   }
 
   return toFixedCurrency(parsed * 10000);
+}
+
+function parseDojiXmlTimestamp(payload: string) {
+  const match = payload.match(/<DateTime>\s*(\d{2}):(\d{2})\s*(\d{2})[\/-](\d{2})[\/-](\d{4})\s*<\/DateTime>/i);
+
+  if (!match) {
+    return null;
+  }
+
+  const [, hour, minute, day, month, year] = match;
+  return `${year}-${month}-${day}T${hour}:${minute}:00+07:00`;
+}
+
+function getDojiXmlAttributes(rawAttributes: string) {
+  const attributes: Record<string, string> = {};
+  const attributePattern = /(\w+)='([^']*)'/g;
+  let attributeMatch: RegExpExecArray | null;
+
+  while ((attributeMatch = attributePattern.exec(rawAttributes)) !== null) {
+    attributes[attributeMatch[1]?.toLowerCase() ?? ""] = attributeMatch[2] ?? "";
+  }
+
+  return attributes;
+}
+
+export function parseDojiGoldXmlQuote(payload: string): MarketQuote {
+  const asOf = parseDojiXmlTimestamp(payload);
+  const rowPattern = /<Row\s+([^>]*?)\/>/gi;
+  let match: RegExpExecArray | null;
+  let fallbackRow: { name: string; buy: string; sell: string } | null = null;
+
+  while ((match = rowPattern.exec(payload)) !== null) {
+    const attributes = getDojiXmlAttributes(match[1] ?? "");
+    const name = attributes.name ?? "";
+    const key = attributes.key ?? "";
+    const buy = attributes.buy ?? "";
+    const sell = attributes.sell ?? "";
+
+    if (!fallbackRow && /9999/.test(name)) {
+      fallbackRow = { name, buy, sell };
+    }
+
+    if (key === "doji_3") {
+      fallbackRow = { name, buy, sell };
+      break;
+    }
+  }
+
+  if (!fallbackRow) {
+    return {
+      symbol: "GOLD",
+      price: null,
+      status: "unavailable",
+      asOf,
+      source: "DOJI update XML feed",
+      note: "The DOJI update feed did not include the Hưng Thịnh Vượng row in a parsable format."
+    };
+  }
+
+  const buyPrice = scaleDojiBoardPrice(fallbackRow.buy);
+  const sellPrice = scaleDojiBoardPrice(fallbackRow.sell);
+
+  if (buyPrice === null) {
+    return {
+      symbol: "GOLD",
+      price: null,
+      status: "unavailable",
+      asOf,
+      source: "DOJI update XML feed",
+      note: "The Doji Hưng Thịnh Vượng row was found in the update feed but the buy-back price could not be parsed."
+    };
+  }
+
+  return {
+    symbol: "GOLD",
+    price: buyPrice,
+    status: "live",
+    asOf,
+    source: "DOJI update XML feed",
+    note: sellPrice === null
+      ? `Doji Hưng Thịnh Vượng\nBuy: ${buyPrice.toLocaleString("vi-VN")} ₫/lượng`
+      : `Doji Hưng Thịnh Vượng\nBuy: ${buyPrice.toLocaleString("vi-VN")} ₫/lượng\nSell: ${sellPrice.toLocaleString("vi-VN")} ₫/lượng`
+  };
 }
 
 export function parseDojiGoldQuote(payload: string): MarketQuote {
@@ -632,20 +712,21 @@ async function fetchDcdsQuote(timeoutMs = 5000): Promise<MarketQuote> {
 
   return {
     symbol: "DCDS",
-    price: DCDS_LAST_KNOWN_NAV,
+    price: null,
     status: "delayed",
-    asOf: DCDS_LAST_KNOWN_NAV_AS_OF,
+    asOf: null,
     source: "FMarket NAV API",
-    note: `${lastFailureMessage} Latest verified NAV: 102.530,31 ₫ on 15/04/2026.`
+    note: `${lastFailureMessage} Using the last confirmed NAV available on this device cache.`
   };
 }
 
 async function fetchDojiGoldQuote(timeoutMs = 5000): Promise<MarketQuote> {
   const attempts = [
+    { label: "DOJI update XML feed", url: DOJI_GOLD_XML_FEED_URL, accept: "text/xml", parser: parseDojiGoldXmlQuote },
     { label: "DOJI official gold board", url: DOJI_GOLD_PRICE_URL, accept: "text/html" },
     { label: "DOJI gold board mirror", url: DOJI_GOLD_MIRROR_URL, accept: "text/plain" }
   ] as const;
-  let lastFailureMessage = "The official Doji gold board did not return a parsable Hưng Thịnh Vượng quote.";
+  let lastFailureMessage = "The DOJI sources did not return a parsable Hưng Thịnh Vượng quote.";
 
   for (const attempt of attempts) {
     const controller = new AbortController();
@@ -666,7 +747,7 @@ async function fetchDojiGoldQuote(timeoutMs = 5000): Promise<MarketQuote> {
       }
 
       const payload = await response.text();
-      const quote = parseDojiGoldQuote(payload);
+      const quote = "parser" in attempt ? attempt.parser(payload) : parseDojiGoldQuote(payload);
 
       if (quote.price !== null) {
         return quote;
@@ -684,11 +765,11 @@ async function fetchDojiGoldQuote(timeoutMs = 5000): Promise<MarketQuote> {
 
   return {
     symbol: "GOLD",
-    price: DOJI_LAST_KNOWN_BUY_PRICE,
+    price: null,
     status: "delayed",
-    asOf: DOJI_LAST_KNOWN_AS_OF,
+    asOf: null,
     source: "DOJI official gold board",
-    note: `Doji Hưng Thịnh Vượng\nBuy: ${DOJI_LAST_KNOWN_BUY_PRICE.toLocaleString("vi-VN")} ₫/lượng\nSell: 172.800.000 ₫/lượng`
+    note: `${lastFailureMessage} Using the last confirmed Doji Hưng Thịnh Vượng quote available on this device cache.`
   };
 }
 

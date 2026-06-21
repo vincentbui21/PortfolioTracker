@@ -1,4 +1,4 @@
-import { parseDojiGoldQuote } from "./market-pricing";
+import { parseDojiGoldQuote, parseDojiGoldXmlQuote } from "./market-pricing";
 
 function expect(condition: boolean, message: string) {
 	if (!condition) {
@@ -33,6 +33,22 @@ function run() {
 	expectEqual(quote.price, 169800000, "Gold quote should use the official Doji buy-back price in VND per lượng.");
 	expectEqual(quote.asOf, "2026-04-15T17:37:00+07:00", "Gold quote should parse the published Doji update timestamp.");
 	expect(quote.source?.includes("DOJI") ?? false, "Gold quote should identify the official Doji source.");
+
+	const sampleXml = `
+		<?xml version='1.0' encoding='utf-8'?>
+		<GoldList><LED>
+			<DateTime>03:24 08-06-2026</DateTime>
+			<Row Name='Miếng SJC (Loại 1L) - Bán Lẻ' Key='doji_0' Sell='14,380' Buy='13,880' />
+			<Row Name='NHẪN TRÒN 9999 HƯNG THỊNH VƯỢNG' Key='doji_3' Sell='14,380' Buy='13,880' />
+		</LED></GoldList>
+	`;
+
+	const xmlQuote = parseDojiGoldXmlQuote(sampleXml);
+	expectEqual(xmlQuote.symbol, "GOLD", "XML quote should resolve the GOLD symbol.");
+	expectEqual(xmlQuote.status, "live", "XML quote should parse as live pricing.");
+	expectEqual(xmlQuote.price, 138800000, "XML quote should convert nghìn VNĐ/chỉ into VND/lượng.");
+	expectEqual(xmlQuote.asOf, "2026-06-08T03:24:00+07:00", "XML quote should parse DateTime into ISO timestamp.");
+	expect(xmlQuote.source?.includes("DOJI") ?? false, "XML quote should identify DOJI source.");
 }
 
 run();
